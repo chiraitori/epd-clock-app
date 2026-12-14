@@ -1,6 +1,7 @@
 package com.epdclock.m3.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -42,7 +43,9 @@ import com.epdclock.m3.ble.TodoRow
 import com.epdclock.m3.ble.WeekStart
 import com.epdclock.m3.protocol.EpdProtocol
 import com.epdclock.m3.protocol.ImageProcessor
+import com.epdclock.m3.protocol.ResolvedWorldTimezone
 import com.epdclock.m3.protocol.VideoDecoder
+import com.epdclock.m3.protocol.WorldTimezoneCatalog
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -87,6 +90,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   private val ble = BleManager(application)
   private val ota = OtaManager(application)
+  private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   private val resolver get() = getApplication<Application>().contentResolver
 
@@ -153,6 +157,23 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _hmNoteDraft = MutableStateFlow("")
   val hmNoteDraft: StateFlow<String> = _hmNoteDraft.asStateFlow()
+
+  private val _worldTzOffsetMin = MutableStateFlow(prefs.getInt(KEY_WORLD_OFFSET, 120))
+  val worldTzOffsetMin: StateFlow<Int> = _worldTzOffsetMin.asStateFlow()
+
+  private val _worldTzLabel = MutableStateFlow(
+    prefs.getString(KEY_WORLD_LABEL, "TOKYO") ?: "TOKYO",
+  )
+  val worldTzLabel: StateFlow<String> = _worldTzLabel.asStateFlow()
+
+  private val _worldTzDisplayName = MutableStateFlow(
+    prefs.getString(KEY_WORLD_DISPLAY, "") ?: "",
+  )
+  val worldTzDisplayName: StateFlow<String> = _worldTzDisplayName.asStateFlow()
+
+  private val _recentWorldTimezones = MutableStateFlow(loadRecentWorldTimezones())
+  val recentWorldTimezones: StateFlow<List<ResolvedWorldTimezone>> =
+    _recentWorldTimezones.asStateFlow()
 
   // ---------------------------------------------------------------- image state
 
@@ -603,13 +624,92 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun setHmClockWorldTimezone(offsetMinutes: Int, label: String) {
+  fun selectWorldTimezoneDraft(
+    offsetMinutes: Int,
+    label: String,
+    displayName: String? = null,
+    option: ResolvedWorldTimezone? = null,
+  ) {
+    val clamped = offsetMinutes.coerceIn(-840, 840)
+    val cleanLabel = EpdProtocol.truncateUtf8(label.trim(), 11).ifBlank { "WORLD" }
+    val cleanName = displayName?.takeIf { it.isNotBlank() } ?: cleanLabel
+    _worldTzOffsetMin.value = clamped
+    _worldTzLabel.value = cleanLabel
+    _worldTzDisplayName.value = cleanName
+    prefs.edit()
+      .putInt(KEY_WORLD_OFFSET, clamped)
+      .putString(KEY_WORLD_LABEL, cleanLabel)
+      .putString(KEY_WORLD_DISPLAY, cleanName)
+      .apply()
+    val recentEntry = option?.copy(clockLabel = cleanLabel, offsetFromLocalMin = clamped)
+      ?: ResolvedWorldTimezone(
+        id = "custom/$cleanLabel/$clamped",
+        displayName = cleanName,
+        subtitleName = "$cleanLabel · ${WorldTimezoneCatalog.estimateUtcLabelFromLocalDelta(clamped)}",
+        clockLabel = cleanLabel,
+        offsetFromLocalMin = clamped,
+        utcOffsetSeconds = (WorldTimezoneCatalog.localUtcOffsetMinutes() + clamped) * 60,
+        region = com.epdclock.m3.protocol.WorldRegionFilter.ALL,
+        searchIndex = "",
+      )
+    saveRecentWorldTimezone(recentEntry)
+  }
+
+  fun setHmClockWorldTimezone(
+    offsetMinutes: Int,
+    label: String,
+    displayName: String? = null,
+    option: ResolvedWorldTimezone? = null,
+  ) {
+    val clamped = offsetMinutes.coerceIn(-840, 840)
+    val cleanLabel = EpdProtocol.truncateUtf8(label.trim(), 11).ifBlank { "WORLD" }
+    selectWorldTimezoneDraft(clamped, cleanLabel, displayName, option)
+    if (connectionState.value != ConnectionState.READY) {
+      _statusMessage.value = "Đã lưu múi giờ $cleanLabel (${WorldTimezoneCatalog.formatDeltaOffset(clamped)})"
+      return
+    }
     launchAction {
-      ble.setHmClockWorldTimezone(offsetMinutes, label)
+      ble.setHmClockWorldTimezone(clamped, cleanLabel)
       _hmClockFace.value = HmClockFace.WORLD
       runCatching { _hmClockStatus.value = ble.readHmClockStatus() }
-      _statusMessage.value = "World clock: $label"
+      _statusMessage.value = "Đã đặt giờ thế giới: $cleanLabel (${WorldTimezoneCatalog.formatDeltaOffset(clamped)})"
     }
+  }
+
+  private fun saveRecentWorldTimezone(entry: ResolvedWorldTimezone) {
+    val updated = (listOf(entry) + _recentWorldTimezones.value)
+      .distinctBy { it.clockLabel to it.offsetFromLocalMin }
+      .take(MAX_RECENT_TZ)
+    _recentWorldTimezones.value = updated
+    val serialized = updated.joinToString("\n") {
+      listOf(
+        it.id.replace('|', ' ').replace('\n', ' '),
+        it.displayName.replace('|', ' ').replace('\n', ' '),
+        it.clockLabel.replace('|', ' ').replace('\n', ' '),
+        it.offsetFromLocalMin.toString(),
+      ).joinToString("|")
+    }
+    prefs.edit().putString(KEY_WORLD_RECENTS, serialized).apply()
+  }
+
+  private fun loadRecentWorldTimezones(): List<ResolvedWorldTimezone> {
+    val raw = prefs.getString(KEY_WORLD_RECENTS, null).orEmpty()
+    if (raw.isBlank()) return emptyList()
+    return raw.lines().mapNotNull { line ->
+      val parts = line.split('|')
+      if (parts.size < 4) return@mapNotNull null
+      val off = parts[3].toIntOrNull() ?: return@mapNotNull null
+      ResolvedWorldTimezone(
+        id = parts[0],
+        displayName = parts[1],
+        subtitleName = "${parts[2]} · ${WorldTimezoneCatalog.estimateUtcLabelFromLocalDelta(off)}",
+        clockLabel = parts[2],
+        offsetFromLocalMin = off,
+        utcOffsetSeconds = (WorldTimezoneCatalog.localUtcOffsetMinutes() + off) * 60,
+        region = com.epdclock.m3.protocol.WorldRegionFilter.ALL,
+        searchIndex = WorldTimezoneCatalog.foldSearchText("${parts[1]} ${parts[2]}"),
+      )
+    }.take(MAX_RECENT_TZ)
   }
 
   // ------------------------------------------------------------------- image
@@ -1500,5 +1600,11 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   private companion object {
     const val MAX_LOG_LINES = 300
+    const val PREFS_NAME = "epd_clock_prefs"
+    const val KEY_WORLD_OFFSET = "world_tz_offset_min"
+    const val KEY_WORLD_LABEL = "world_tz_label"
+    const val KEY_WORLD_DISPLAY = "world_tz_display_name"
+    const val KEY_WORLD_RECENTS = "world_tz_recents"
+    const val MAX_RECENT_TZ = 6
   }
 }

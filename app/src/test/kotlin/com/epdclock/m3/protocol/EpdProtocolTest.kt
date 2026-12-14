@@ -619,6 +619,63 @@ class EpdProtocolTest {
     assertEquals("https://example.com/hmclock.img", rel.downloadUrl)
   }
 
+  @Test
+  fun truncateUtf8_preservesMultiByteVietnameseBoundaries() {
+    // "ĐÀI BẮC" = 2+1+1 +1 +1+3+1 = 10 bytes; "ĐÀI BẮC VN" = 13 bytes -> truncated cleanly to <= 11 bytes.
+    val cut = EpdProtocol.truncateUtf8("ĐÀI BẮC VIỆT", 11)
+    val bytes = cut.toByteArray(Charsets.UTF_8)
+    assertTrue(bytes.size <= 11)
+    assertEquals(cut, String(bytes, Charsets.UTF_8))
+
+    val pkt = EpdProtocol.hmClockWorldTimezone(60, "ĐÀI BẮC VIỆT")
+    assertTrue(pkt.size in 4..14)
+    val labelBytes = pkt.copyOfRange(3, pkt.size)
+    assertEquals(cut, String(labelBytes, Charsets.UTF_8))
+  }
+
+  @Test
+  fun worldTimezoneCatalog_dynamicallyBuildsAllSystemZonesWithoutHardcode() {
+    val hcm = java.time.ZoneId.of("Asia/Ho_Chi_Minh")
+    val fixedNow = java.time.Instant.parse("2026-12-14T12:00:00Z")
+    val fakeMetadata = object : WorldTimezoneCatalog.MetadataProvider {
+      override fun canonicalId(zoneId: String) = zoneId
+      override fun regionCode(canonicalId: String) = when (canonicalId) {
+        "Asia/Tokyo" -> "JP"
+        "Asia/Kolkata" -> "IN"
+        else -> null
+      }
+      override fun countryName(regionCode: String, locale: java.util.Locale) = when (regionCode) {
+        "JP" -> if (locale.language == "vi") "Nhật Bản" else "Japan"
+        "IN" -> if (locale.language == "vi") "Ấn Độ" else "India"
+        else -> ""
+      }
+      override fun exemplarLocation(canonicalId: String, locale: java.util.Locale): String? = null
+      override fun genericZoneName(canonicalId: String, locale: java.util.Locale, nowMillis: Long): String? = null
+    }
+
+    val all = WorldTimezoneCatalog.buildAllOptions(localZone = hcm, now = fixedNow, provider = fakeMetadata)
+    assertTrue(all.size > 300)
+
+    val tokyo = WorldTimezoneCatalog.filterOptions(all, "nhat ban", WorldRegionFilter.ASIA)
+      .firstOrNull { it.id == "Asia/Tokyo" }
+    assertEquals(120, tokyo?.offsetFromLocalMin)
+    assertEquals("TOKYO", tokyo?.clockLabel)
+    assertTrue(tokyo?.displayName?.contains("Nhật Bản") == true)
+
+    val india = WorldTimezoneCatalog.filterOptions(all, "an do")
+      .firstOrNull { it.id == "Asia/Kolkata" }
+    assertEquals(-90, india?.offsetFromLocalMin)
+
+    val london = WorldTimezoneCatalog.filterOptions(all, "london", WorldRegionFilter.EUROPE)
+      .firstOrNull { it.id == "Europe/London" }
+    assertEquals(-420, london?.offsetFromLocalMin)
+
+    val (h, m, shift) = WorldTimezoneCatalog.computeWorldTime(23, 0, 120)
+    assertEquals(1, h)
+    assertEquals(0, m)
+    assertEquals(1, shift)
+  }
+
   private fun epdHmClockStatus(calMinute: Int): HmClockStatus = HmClockStatus(
     year = 2026,
     month = 2,

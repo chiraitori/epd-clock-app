@@ -711,12 +711,30 @@ object EpdProtocol {
 
   fun hmClockTimerStop(): ByteArray = byteArrayOf(HMCLOCK_CMD_TIMER.toByte(), 0)
 
+  /** Truncates [text] cleanly on Unicode character boundaries so UTF-8 size <= [maxBytes]. */
+  fun truncateUtf8(text: String, maxBytes: Int): String {
+    if (maxBytes <= 0 || text.isEmpty()) return ""
+    val sb = StringBuilder()
+    var used = 0
+    var i = 0
+    while (i < text.length) {
+      val cp = text.codePointAt(i)
+      val charCount = Character.charCount(cp)
+      val chunk = text.substring(i, i + charCount)
+      val byteLen = chunk.toByteArray(Charsets.UTF_8).size
+      if (used + byteLen > maxBytes) break
+      sb.append(chunk)
+      used += byteLen
+      i += charCount
+    }
+    return sb.toString()
+  }
+
   /** `0x9D` — set 2nd timezone offset in minutes (i16 LE) and optional label. */
   fun hmClockWorldTimezone(offsetMinutes: Int, label: String): ByteArray {
     val clamped = offsetMinutes.coerceIn(-840, 840)
-    val labelBytes = label.trim().toByteArray(Charsets.UTF_8).let {
-      if (it.size > 11) it.copyOf(11) else it
-    }
+    val safeLabel = truncateUtf8(label.trim(), 11)
+    val labelBytes = safeLabel.toByteArray(Charsets.UTF_8)
     return byteArrayOf(
       HMCLOCK_CMD_WORLD_TZ.toByte(),
       (clamped and 0xFF).toByte(),

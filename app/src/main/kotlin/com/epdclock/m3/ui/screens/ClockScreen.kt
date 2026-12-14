@@ -11,17 +11,22 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Stop
@@ -44,15 +50,20 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -61,7 +72,9 @@ import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,11 +85,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epdclock.m3.ble.ConnectionState
 import com.epdclock.m3.ble.HmClockFace
 import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.ble.WeekStart
+import com.epdclock.m3.protocol.EpdProtocol
+import com.epdclock.m3.protocol.ResolvedWorldTimezone
+import com.epdclock.m3.protocol.WorldRegionFilter
+import com.epdclock.m3.protocol.WorldTimezoneCatalog
 import com.epdclock.m3.ui.ClockFace
 import com.epdclock.m3.ui.ClockViewModel
 import com.epdclock.m3.ui.components.AppOutlinedButton
@@ -85,6 +104,9 @@ import com.epdclock.m3.ui.components.AppTonalButton
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.SectionCard
 import com.epdclock.m3.ui.components.StatusPill
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,12 +119,17 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val hmFace by viewModel.hmClockFace.collectAsStateWithLifecycle()
   val hmStatus by viewModel.hmClockStatus.collectAsStateWithLifecycle()
   val hm24h by viewModel.hmClock24h.collectAsStateWithLifecycle()
+  val worldTzOffsetMin by viewModel.worldTzOffsetMin.collectAsStateWithLifecycle()
+  val worldTzLabel by viewModel.worldTzLabel.collectAsStateWithLifecycle()
+  val worldTzDisplayName by viewModel.worldTzDisplayName.collectAsStateWithLifecycle()
+  val recentWorldTimezones by viewModel.recentWorldTimezones.collectAsStateWithLifecycle()
 
   val ready = connection == ConnectionState.READY
   val isNrf52 = info?.protocol == ProtocolType.NRF52
   val isHmClock = info == null || info?.protocol == ProtocolType.HMCLOCK
   var editingStart by remember { mutableStateOf(false) }
   var editingEnd by remember { mutableStateOf(false) }
+  var pickingWorldTz by remember { mutableStateOf(false) }
 
   LazyColumn(
     modifier = modifier
@@ -300,38 +327,100 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         }
       }
 
-      // 4. World Clock (Face 9) — crisp 2-column × 3-row uniform grid
+      // 4. World Clock (Face 9) — user-selectable global city / custom timezone
       item {
+        val (baseH, baseM) = hmStatus?.let { it.hour to it.minute }
+          ?: WorldTimezoneCatalog.currentLocalHourMinute()
+        val (wHour, wMin, wShift) = WorldTimezoneCatalog.computeWorldTime(baseH, baseM, worldTzOffsetMin)
+        val shiftText = when {
+          wShift > 0 -> "Ngày mai"
+          wShift < 0 -> "Hôm qua"
+          else -> "Hôm nay"
+        }
+        val deltaStr = WorldTimezoneCatalog.formatDeltaOffset(worldTzOffsetMin)
+        val utcStr = WorldTimezoneCatalog.estimateUtcLabelFromLocalDelta(worldTzOffsetMin)
+
         SectionCard(
           title = "Giờ thế giới (Mặt 9)",
-          subtitle = "Chọn múi giờ thứ 2 so với Việt Nam (UTC+7).",
+          subtitle = "Tự chọn bất kỳ thành phố hoặc nhập tay múi giờ & nhãn đồng hồ.",
           icon = Icons.Rounded.Public,
         ) {
-          val zones = listOf(
-            Triple("Tokyo (+2h)", 120, "TOKYO"),
-            Triple("Singapore (+1h)", 60, "SINGAPORE"),
-            Triple("Dubai (-3h)", -180, "DUBAI"),
-            Triple("Moscow (-4h)", -240, "MOSCOW"),
-            Triple("London (-7h)", -420, "LONDON"),
-            Triple("New York (-12h)", -720, "NEW YORK"),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            zones.chunked(2).forEach { rowZones ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
               ) {
-                rowZones.forEach { (title, offsetMin, label) ->
-                  AppTonalButton(
-                    text = title,
-                    onClick = { viewModel.setHmClockWorldTimezone(offsetMin, label) },
-                    enabled = ready,
-                    modifier = Modifier.weight(1f),
-                  )
-                }
-                if (rowZones.size == 1) Spacer(Modifier.weight(1f))
+                Text(
+                  text = worldTzLabel,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = worldTzDisplayName.ifBlank { "Múi giờ thứ 2 · $utcStr" },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = "Chênh $deltaStr · $utcStr",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              Column(horizontalAlignment = Alignment.End) {
+                Text(
+                  text = "%02d:%02d".format(wHour, wMin),
+                  style = MaterialTheme.typography.headlineMedium,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
+                Text(
+                  text = shiftText,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
               }
             }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AppTonalButton(
+              text = "Chọn múi giờ…",
+              onClick = { pickingWorldTz = true },
+              icon = Icons.Rounded.Search,
+              modifier = Modifier.weight(1f),
+            )
+            AppPrimaryButton(
+              text = "Gửi Mặt 9",
+              onClick = {
+                viewModel.setHmClockWorldTimezone(worldTzOffsetMin, worldTzLabel, worldTzDisplayName)
+              },
+              enabled = ready,
+              icon = Icons.AutoMirrored.Rounded.Send,
+              modifier = Modifier.weight(1f),
+            )
           }
         }
       }
@@ -491,6 +580,434 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         editingEnd = false
       },
     )
+  }
+  if (pickingWorldTz) {
+    val (baseH, baseM) = hmStatus?.let { it.hour to it.minute }
+      ?: WorldTimezoneCatalog.currentLocalHourMinute()
+    WorldTimezonePickerDialog(
+      initialOffsetMin = worldTzOffsetMin,
+      initialLabel = worldTzLabel,
+      initialDisplayName = worldTzDisplayName,
+      recentOptions = recentWorldTimezones,
+      baseHour = baseH,
+      baseMinute = baseM,
+      isConnected = ready,
+      onDismiss = { pickingWorldTz = false },
+      onConfirm = { offsetMin, label, displayName, chosenOption ->
+        pickingWorldTz = false
+        viewModel.setHmClockWorldTimezone(offsetMin, label, displayName, chosenOption)
+      },
+    )
+  }
+}
+
+@Composable
+private fun WorldTimezonePickerDialog(
+  initialOffsetMin: Int,
+  initialLabel: String,
+  initialDisplayName: String,
+  recentOptions: List<ResolvedWorldTimezone>,
+  baseHour: Int,
+  baseMinute: Int,
+  isConnected: Boolean,
+  onDismiss: () -> Unit,
+  onConfirm: (offsetMin: Int, label: String, displayName: String, option: ResolvedWorldTimezone?) -> Unit,
+) {
+  var modeIndex by remember { mutableIntStateOf(0) }
+  var searchQuery by remember { mutableStateOf("") }
+  var selectedRegion by remember { mutableStateOf(WorldRegionFilter.ALL) }
+  var draftOffsetMin by remember { mutableIntStateOf(initialOffsetMin) }
+  var draftLabel by remember { mutableStateOf(initialLabel) }
+  var draftDisplayName by remember { mutableStateOf(initialDisplayName) }
+  var draftOption by remember { mutableStateOf<ResolvedWorldTimezone?>(null) }
+
+  val allOptions by produceState<List<ResolvedWorldTimezone>?>(initialValue = null) {
+    value = withContext(Dispatchers.Default) {
+      WorldTimezoneCatalog.buildAllOptions()
+    }
+  }
+  val filtered = remember(allOptions, searchQuery, selectedRegion) {
+    allOptions?.let { list ->
+      WorldTimezoneCatalog.filterOptions(list, searchQuery, selectedRegion)
+    }.orEmpty()
+  }
+
+  val (previewH, previewM, previewShift) = WorldTimezoneCatalog.computeWorldTime(
+    baseHour,
+    baseMinute,
+    draftOffsetMin,
+  )
+  val shiftLabel = when {
+    previewShift > 0 -> "Ngày mai"
+    previewShift < 0 -> "Hôm qua"
+    else -> "Hôm nay"
+  }
+  val utf8Bytes = draftLabel.trim().toByteArray(Charsets.UTF_8).size
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .imePadding()
+        .heightIn(max = 660.dp),
+      shape = RoundedCornerShape(24.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Chọn giờ thế giới",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          IconButton(onClick = onDismiss) {
+            Icon(Icons.Rounded.Close, contentDescription = "Đóng")
+          }
+        }
+
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          listOf("Tìm từ hệ thống", "Tự nhập tay").forEachIndexed { idx, tabTitle ->
+            SegmentedButton(
+              selected = modeIndex == idx,
+              onClick = { modeIndex = idx },
+              shape = SegmentedButtonDefaults.itemShape(idx, 2),
+              label = { Text(tabTitle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+            )
+          }
+        }
+
+        if (modeIndex == 0) {
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = {
+              Text(
+                text = "Tìm nước, thành phố, UTC…",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+              {
+                IconButton(onClick = { searchQuery = "" }) {
+                  Icon(Icons.Rounded.Close, contentDescription = "Xóa")
+                }
+              }
+            } else null,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+
+          LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            items(WorldRegionFilter.entries) { region ->
+              FilterChip(
+                selected = selectedRegion == region,
+                onClick = { selectedRegion = region },
+                label = { Text(region.label, maxLines = 1, softWrap = false) },
+              )
+            }
+          }
+
+          if (allOptions == null) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(28.dp))
+              Spacer(Modifier.width(12.dp))
+              Text("Đang tải dữ liệu múi giờ…", style = MaterialTheme.typography.bodyMedium)
+            }
+          } else {
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .heightIn(min = 160.dp, max = 300.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              val showRecents = searchQuery.isBlank() &&
+                selectedRegion == WorldRegionFilter.ALL &&
+                recentOptions.isNotEmpty()
+              if (showRecents) {
+                item(key = "hdr_recents") {
+                  Text(
+                    text = "Vừa chọn gần đây",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                items(recentOptions, key = { "recent_${it.id}_${it.clockLabel}_${it.offsetFromLocalMin}" }) { option ->
+                  WorldTimezoneOptionRow(
+                    option = option,
+                    selected = option.clockLabel == draftLabel &&
+                      option.offsetFromLocalMin == draftOffsetMin,
+                    baseHour = baseHour,
+                    baseMinute = baseMinute,
+                    onClick = {
+                      draftOffsetMin = option.offsetFromLocalMin
+                      draftLabel = option.clockLabel
+                      draftDisplayName = option.displayName
+                      draftOption = option
+                    },
+                  )
+                }
+                item(key = "hdr_all") {
+                  Text(
+                    text = "Tất cả múi giờ (${filtered.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 4.dp),
+                  )
+                }
+              }
+
+              if (filtered.isEmpty()) {
+                item(key = "empty_tz") {
+                  Text(
+                    text = "Không tìm thấy múi giờ phù hợp. Thử đổi từ khóa hoặc dùng tab \"Tự nhập tay\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                  )
+                }
+              } else {
+                items(filtered, key = { "tz_${it.id}" }) { option ->
+                  WorldTimezoneOptionRow(
+                    option = option,
+                    selected = option.clockLabel == draftLabel &&
+                      option.offsetFromLocalMin == draftOffsetMin &&
+                      option.displayName == draftDisplayName,
+                    baseHour = baseHour,
+                    baseMinute = baseMinute,
+                    onClick = {
+                      draftOffsetMin = option.offsetFromLocalMin
+                      draftLabel = option.clockLabel
+                      draftDisplayName = option.displayName
+                      draftOption = option
+                    },
+                  )
+                }
+              }
+            }
+          }
+        } else {
+          OutlinedTextField(
+            value = draftLabel,
+            onValueChange = { raw ->
+              draftLabel = EpdProtocol.truncateUtf8(raw, 11)
+              draftDisplayName = draftLabel.ifBlank { "Tùy chỉnh" }
+              draftOption = null
+            },
+            label = { Text("Nhãn trên đồng hồ (tối đa 11 byte)") },
+            supportingText = { Text("$utf8Bytes / 11 byte UTF-8 (khuyên viết HOA ngắn gọn)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = "Chênh lệch so với đồng hồ: ${WorldTimezoneCatalog.formatDeltaOffset(draftOffsetMin)} " +
+                "(${WorldTimezoneCatalog.estimateUtcLabelFromLocalDelta(draftOffsetMin)})",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Slider(
+              value = draftOffsetMin.toFloat(),
+              onValueChange = { raw ->
+                val snapped = ((raw / 30f).roundToInt() * 30).coerceIn(-840, 840)
+                draftOffsetMin = snapped
+                draftOption = null
+              },
+              valueRange = -840f..840f,
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            listOf(
+              "-1h" to -60,
+              "-30p" to -30,
+              "+30p" to 30,
+              "+1h" to 60,
+            ).forEach { (stepLabel, stepDelta) ->
+              FilledTonalButton(
+                onClick = {
+                  draftOffsetMin = (draftOffsetMin + stepDelta).coerceIn(-840, 840)
+                  draftOption = null
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .defaultMinSize(minWidth = 1.dp, minHeight = 40.dp)
+                  .height(40.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+              ) {
+                Text(stepLabel, maxLines = 1, softWrap = false)
+              }
+            }
+          }
+        }
+
+        HorizontalDivider()
+
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surface,
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = draftLabel.ifBlank { "WORLD" },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "${draftDisplayName.ifBlank { draftLabel.ifBlank { "Tùy chỉnh" } }} · ${WorldTimezoneCatalog.formatDeltaOffset(draftOffsetMin)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Text(
+              text = "%02d:%02d · %s".format(previewH, previewM, shiftLabel),
+              style = MaterialTheme.typography.labelLarge,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              softWrap = false,
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          AppOutlinedButton(
+            text = "Đóng",
+            onClick = onDismiss,
+            modifier = Modifier.weight(1f),
+          )
+          AppPrimaryButton(
+            text = if (isConnected) "Gửi lên ĐH" else "Lưu chọn",
+            onClick = {
+              val clean = EpdProtocol.truncateUtf8(draftLabel.trim(), 11).ifBlank { "WORLD" }
+              onConfirm(draftOffsetMin, clean, draftDisplayName.ifBlank { clean }, draftOption)
+            },
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun WorldTimezoneOptionRow(
+  option: ResolvedWorldTimezone,
+  selected: Boolean,
+  baseHour: Int,
+  baseMinute: Int,
+  onClick: () -> Unit,
+) {
+  val (optH, optM, _) = WorldTimezoneCatalog.computeWorldTime(
+    baseHour,
+    baseMinute,
+    option.offsetFromLocalMin,
+  )
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(14.dp),
+    color = if (selected) {
+      MaterialTheme.colorScheme.primaryContainer
+    } else {
+      MaterialTheme.colorScheme.surface
+    },
+    border = BorderStroke(
+      width = if (selected) 2.dp else 1.dp,
+      color = if (selected) {
+        MaterialTheme.colorScheme.primary
+      } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+      },
+    ),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = option.displayName,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = option.subtitleName,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Column(horizontalAlignment = Alignment.End) {
+        Text(
+          text = "%02d:%02d".format(optH, optM),
+          style = MaterialTheme.typography.titleMedium,
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = WorldTimezoneCatalog.formatDeltaOffset(option.offsetFromLocalMin),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    }
   }
 }
 
