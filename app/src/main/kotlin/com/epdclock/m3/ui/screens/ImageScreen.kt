@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Upload
@@ -242,33 +241,21 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       }
     }
 
-    // 2. Animation / Video / Bad Apple BLE Stream
+    // 2. Video & GIF BLE Stream
     if (isHmClock) {
       item {
         SectionCard(
-          title = "Video & GIF Stream (Bad Apple!!)",
-          subtitle = "Hỗ trợ chọn Video MP4/WebM/MKV hoặc GIF dài 3+ phút (~4 FPS khớp nhịp E-Ink, phát trực tiếp ngay).",
+          title = "Video & GIF Stream",
+          subtitle = "Chọn Video MP4/WebM/MKV hoặc GIF từ máy (~4 FPS khớp nhịp E-Ink, phát trực tiếp).",
           icon = Icons.Rounded.Movie,
         ) {
-          Row(
+          AppPrimaryButton(
+            text = "Chọn Video / GIF",
+            onClick = { mediaPicker.launch(arrayOf("video/*", "image/gif")) },
+            enabled = ready && !busy && !animRunning,
+            icon = Icons.Rounded.VideoLibrary,
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            AppPrimaryButton(
-              text = "Chọn Video/GIF",
-              onClick = { mediaPicker.launch(arrayOf("video/*", "image/gif")) },
-              enabled = ready && !busy && !animRunning,
-              icon = Icons.Rounded.VideoLibrary,
-              modifier = Modifier.weight(1f),
-            )
-            AppTonalButton(
-              text = "Bad Apple",
-              onClick = { viewModel.startBadAppleDemoAnimation() },
-              enabled = ready && !busy && !animRunning,
-              icon = Icons.Rounded.PlayArrow,
-              modifier = Modifier.weight(1f),
-            )
-          }
+          )
 
           Row(
             modifier = Modifier.fillMaxWidth(),

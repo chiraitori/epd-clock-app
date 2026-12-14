@@ -8,8 +8,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Movie
-import android.graphics.Paint
-import android.graphics.Path
 import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
@@ -49,10 +47,7 @@ import com.epdclock.m3.protocol.WorldTimezoneCatalog
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1288,13 +1283,6 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     _animDither.value = enabled
   }
 
-  fun startBadAppleDemoAnimation(fps: Int = 6) {
-    val panel = _panelSize.value
-    launchAnimationStream("Demo Bad Apple!!", fps) {
-      buildBadAppleDemoPlanes(panel)
-    }
-  }
-
   fun startGifAnimation(uri: Uri, fps: Int = 4) {
     if (ble.deviceInfo.value?.protocol != ProtocolType.HMCLOCK) {
       _statusMessage.value = "Chế độ Animation cần kết nối HMCLOCK"
@@ -1396,128 +1384,6 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     _animRunning.value = false
     _animProgress.value = null
     _animStatus.value = "Đang dừng animation..."
-  }
-
-  private fun launchAnimationStream(title: String, fps: Int, loader: suspend () -> List<ByteArray>) {
-    if (ble.deviceInfo.value?.protocol != ProtocolType.HMCLOCK) {
-      _statusMessage.value = "Chế độ Animation cần kết nối HMCLOCK"
-      return
-    }
-    animJob?.cancel()
-    animJob = viewModelScope.launch {
-      _animRunning.value = true
-      _animProgress.value = null
-      _animStatus.value = "Đang chuẩn bị $title..."
-      var failed = false
-      try {
-        val planes = withContext(Dispatchers.Default) { loader() }
-        ble.streamHmClockAnimation(planes, fps = fps, cleanEvery = 20, loop = true) { idx, total, bytes ->
-          val cur = idx + 1
-          val safeTotal = total.coerceAtLeast(1)
-          _animProgress.value = (cur.toFloat() / safeTotal).coerceIn(0f, 1f)
-          val pct = (cur * 100) / safeTotal
-          _animStatus.value = "$title · Khung $cur/$total ($pct%) · $bytes B RLE"
-        }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (error: Exception) {
-        failed = true
-        _animStatus.value = "Lỗi animation: ${error.message}"
-        _statusMessage.value = error.message ?: "Animation failed"
-      } finally {
-        _animRunning.value = false
-        _animProgress.value = null
-        if (!failed) {
-          _animStatus.value = "Đã dừng animation"
-        }
-      }
-    }
-  }
-
-  private fun buildBadAppleDemoPlanes(panel: PanelSize): List<ByteArray> {
-    val w = panel.width
-    val h = panel.height
-    val cx = w / 2f
-    val cy = h / 2f
-    val total = 90
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val out = ArrayList<ByteArray>(total)
-    for (idx in 0 until total) {
-      val phase = idx / 20
-      val darkBg = (phase % 2) == 1
-      val bg = if (darkBg) Color.BLACK else Color.WHITE
-      val fg = if (darkBg) Color.WHITE else Color.BLACK
-      canvas.drawColor(bg)
-      paint.color = fg
-      paint.style = Paint.Style.FILL
-      when {
-        idx < 20 -> {
-          val p = idx / 20f
-          val r = 12f + 24f * sin((minOf(1f, p * 1.4f) * PI / 2).toFloat())
-          val ay = 20f + (cy - 20f) * minOf(1f, p * 1.5f)
-          canvas.drawCircle(cx, ay, r, paint)
-          val ang = p * 2.5f * PI.toFloat()
-          paint.color = bg
-          canvas.drawCircle(cx + r * 0.72f * cos(ang), ay + r * 0.72f * sin(ang), maxOf(6f, r * 0.5f), paint)
-        }
-        idx < 45 -> {
-          val p = (idx - 20) / 25f
-          val r = 38f
-          canvas.drawArc(cx - r, cy - r, cx + r, cy + r, p * 360f, 180f, true, paint)
-          val rad = p * 2f * PI.toFloat()
-          val r2 = r / 2f
-          val c1x = cx + r2 * cos(rad)
-          val c1y = cy + r2 * sin(rad)
-          val c2x = cx - r2 * cos(rad)
-          val c2y = cy - r2 * sin(rad)
-          canvas.drawCircle(c1x, c1y, r2, paint)
-          paint.color = bg
-          canvas.drawCircle(c2x, c2y, r2, paint)
-          canvas.drawCircle(c1x, c1y, 5f, paint)
-          paint.color = fg
-          canvas.drawCircle(c2x, c2y, 5f, paint)
-        }
-        idx < 72 -> {
-          val p = (idx - 45) / 27f
-          val sway = sin((p * 6f * PI).toFloat())
-          val dx = cx + 32f * sin((p * 2f * PI).toFloat())
-          val dy = cy + 6f * abs(cos((p * 4f * PI).toFloat())) - 8f
-          canvas.drawCircle(dx, dy - 18f, 8f, paint)
-          val body = Path().apply {
-            moveTo(dx, dy - 10f)
-            lineTo(dx - 16f, dy + 22f)
-            lineTo(dx + 16f, dy + 22f)
-            close()
-          }
-          canvas.drawPath(body, paint)
-          paint.strokeWidth = 4f
-          canvas.drawLine(dx - 22f, dy - 10f + 12f * sway, dx + 22f, dy - 10f - 12f * sway, paint)
-          paint.style = Paint.Style.FILL
-          for (b in 0 until 14) {
-            val bx = 8f + b * 14f
-            val bh = 10f + 18f * abs(sin((p * 8f * PI + b * 0.6).toFloat()))
-            canvas.drawRect(bx, h - bh, bx + 9f, h.toFloat(), paint)
-          }
-        }
-        else -> {
-          paint.style = Paint.Style.STROKE
-          paint.strokeWidth = 3f
-          canvas.drawRect(6f, 6f, w - 7f, h - 7f, paint)
-          paint.style = Paint.Style.FILL
-          paint.textSize = 24f
-          paint.isFakeBoldText = true
-          paint.textAlign = Paint.Align.CENTER
-          canvas.drawText("BAD APPLE!!", cx, cy - 2f, paint)
-          paint.textSize = 12f
-          canvas.drawText("HMCLOCK 2.13 STREAM", cx, cy + 20f, paint)
-        }
-      }
-      out += ImageProcessor.processHmClock(bmp, panel, redEnabled = false, crop = true, dither = false).black
-    }
-    bmp.recycle()
-    return out
   }
 
   private fun streamGifToChannel(
