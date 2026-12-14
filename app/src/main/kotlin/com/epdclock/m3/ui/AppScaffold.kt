@@ -5,10 +5,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
@@ -19,8 +22,9 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -137,51 +141,68 @@ fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
           }
         },
         actions = {
-          Surface(
-            onClick = { selectedTab = AppTab.CONNECT.ordinal },
-            shape = RoundedCornerShape(999.dp),
-            color = if (ready) {
-              MaterialTheme.colorScheme.primaryContainer
-            } else {
-              MaterialTheme.colorScheme.surfaceContainerHigh
-            },
+          Row(
+            modifier = Modifier.padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            Surface(
+              onClick = { selectedTab = AppTab.CONNECT.ordinal },
+              modifier = Modifier.height(34.dp),
+              shape = RoundedCornerShape(999.dp),
+              color = if (ready) {
+                MaterialTheme.colorScheme.primaryContainer
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+              },
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+              ) {
+                Icon(
+                  imageVector = if (ready) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
+                  contentDescription = null,
+                  tint = if (ready) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text = if (ready) {
+                    battery?.let { String.format(Locale.US, "%.2fV", it.volts) } ?: "Đã nối"
+                  } else {
+                    "Offline"
+                  },
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  softWrap = false,
+                  color = if (ready) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                )
+              }
+            }
+            FilledTonalIconButton(
+              onClick = ::quickConnectOrDisconnect,
+              modifier = Modifier.size(34.dp),
+              shape = CircleShape,
+              colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+              ),
             ) {
               Icon(
-                imageVector = if (ready) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
-                contentDescription = null,
-                tint = if (ready) {
-                  MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(16.dp),
-              )
-              Text(
-                text = if (ready) {
-                  battery?.let { String.format(Locale.US, "%.2fV", it.volts) } ?: "Đã nối"
-                } else {
-                  "Offline"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (ready) {
-                  MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                imageVector = if (ready) Icons.Rounded.BluetoothDisabled else Icons.Rounded.Bluetooth,
+                contentDescription = if (ready) "Ngắt kết nối" else "Kết nối nhanh",
+                modifier = Modifier.size(18.dp),
               )
             }
-          }
-          IconButton(onClick = ::quickConnectOrDisconnect) {
-            Icon(
-              imageVector = if (ready) Icons.Rounded.BluetoothDisabled else Icons.Rounded.Bluetooth,
-              contentDescription = if (ready) "Ngắt kết nối" else "Kết nối nhanh",
-            )
           }
         },
       )
@@ -197,6 +218,7 @@ fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
               Text(
                 text = tab.navLabel,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
               )
             },

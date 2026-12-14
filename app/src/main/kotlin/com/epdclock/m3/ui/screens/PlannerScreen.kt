@@ -2,16 +2,11 @@ package com.epdclock.m3.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -19,14 +14,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.StickyNote2
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -46,8 +38,12 @@ import com.epdclock.m3.ble.ConnectionState
 import com.epdclock.m3.ble.DateMark
 import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.components.AppOutlinedButton
+import com.epdclock.m3.ui.components.AppPrimaryButton
+import com.epdclock.m3.ui.components.AppTonalButton
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.SectionCard
+import com.epdclock.m3.ui.components.SelectablePillButton
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
@@ -117,20 +113,21 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
-          FlowRow(
+          Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             listOf(
               "+7 ngày" to LocalDate.now().plusDays(7),
               "+30 ngày" to LocalDate.now().plusDays(30),
               "+100 ngày" to LocalDate.now().plusDays(100),
             ).forEach { (label, date) ->
-              FilterChip(
+              SelectablePillButton(
+                label = label,
                 selected = eventDate.trim() == date.toString(),
                 onClick = { eventDate = date.toString() },
-                label = { Text(label) },
+                showCheck = false,
+                modifier = Modifier.weight(1f),
               )
             }
           }
@@ -142,7 +139,8 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
-          Button(
+          AppPrimaryButton(
+            text = "Gửi sự kiện lên đồng hồ",
             onClick = {
               try {
                 viewModel.updateHmEventDate(LocalDate.parse(eventDate.trim()))
@@ -152,12 +150,9 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               }
             },
             enabled = ready && !busy,
+            icon = Icons.AutoMirrored.Rounded.Send,
             modifier = Modifier.fillMaxWidth(),
-          ) {
-            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Gửi sự kiện lên đồng hồ")
-          }
+          )
         }
       }
 
@@ -181,24 +176,20 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Button(
+            AppPrimaryButton(
+              text = "Thêm ghi chú",
               onClick = viewModel::appendHmClockNote,
               enabled = ready && !busy && hmNoteDraft.isNotBlank(),
+              icon = Icons.AutoMirrored.Rounded.Send,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Thêm ghi chú")
-            }
-            OutlinedButton(
+            )
+            AppOutlinedButton(
+              text = "Xóa hết",
               onClick = viewModel::clearHmClockNote,
               enabled = ready && !busy,
+              icon = Icons.Rounded.Delete,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Xóa hết")
-            }
+            )
           }
         }
       }
@@ -263,9 +254,12 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               Icon(Icons.Rounded.Add, contentDescription = "Thêm")
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = viewModel::saveTodos, enabled = ready && !busy) { Text("Lưu") }
-            FilledTonalButton(onClick = viewModel::loadTodos, enabled = ready && !busy) { Text("Đọc") }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AppPrimaryButton("Lưu", onClick = viewModel::saveTodos, enabled = ready && !busy, modifier = Modifier.weight(1f))
+            AppTonalButton("Đọc", onClick = viewModel::loadTodos, enabled = ready && !busy, modifier = Modifier.weight(1f))
           }
         }
       }
@@ -294,8 +288,12 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               }
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AppPrimaryButton(
+              text = "Lưu",
               onClick = {
                 try {
                   drafts.forEachIndexed { index, draft ->
@@ -313,8 +311,9 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 }
               },
               enabled = ready && !busy,
-            ) { Text("Lưu") }
-            FilledTonalButton(onClick = viewModel::loadDateMarks, enabled = ready && !busy) { Text("Đọc") }
+              modifier = Modifier.weight(1f),
+            )
+            AppTonalButton("Đọc", onClick = viewModel::loadDateMarks, enabled = ready && !busy, modifier = Modifier.weight(1f))
           }
         }
       }
@@ -346,9 +345,12 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               },
             ) { Icon(Icons.Rounded.Add, contentDescription = "Thêm") }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = viewModel::sendQuoteToClock, enabled = ready && !busy) { Text("Gửi") }
-            OutlinedButton(onClick = viewModel::readQuoteFromClock, enabled = ready && !busy) { Text("Đọc") }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AppPrimaryButton("Gửi", onClick = viewModel::sendQuoteToClock, enabled = ready && !busy, modifier = Modifier.weight(1f))
+            AppOutlinedButton("Đọc", onClick = viewModel::readQuoteFromClock, enabled = ready && !busy, modifier = Modifier.weight(1f))
           }
         }
       }
@@ -369,8 +371,12 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AppPrimaryButton(
+              text = "Bắt đầu",
               onClick = {
                 try {
                   viewModel.updateCountdownDate(LocalDate.parse(countdownDate.trim()))
@@ -380,8 +386,9 @@ fun PlannerScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 }
               },
               enabled = ready && !busy,
-            ) { Text("Bắt đầu") }
-            OutlinedButton(onClick = viewModel::stopCountdown, enabled = ready && !busy) { Text("Dừng") }
+              modifier = Modifier.weight(1f),
+            )
+            AppOutlinedButton("Dừng", onClick = viewModel::stopCountdown, enabled = ready && !busy, modifier = Modifier.weight(1f))
           }
           Text(
             text = "${countdown.date} · \"${countdown.label}\"",

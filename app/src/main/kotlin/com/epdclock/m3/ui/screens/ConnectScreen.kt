@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Watch
-import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -43,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -66,6 +65,9 @@ import com.epdclock.m3.ble.BleLogEvent
 import com.epdclock.m3.ble.ConnectionState
 import com.epdclock.m3.ble.LogDirection
 import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.components.AppOutlinedButton
+import com.epdclock.m3.ui.components.AppPrimaryButton
+import com.epdclock.m3.ui.components.AppTonalButton
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.MetricTile
 import com.epdclock.m3.ui.components.SectionCard
@@ -139,7 +141,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -223,23 +225,19 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Button(
+              AppPrimaryButton(
+                text = "Đồng bộ giờ",
                 onClick = viewModel::syncTime,
                 enabled = !busy,
+                icon = Icons.Rounded.Sync,
                 modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Đồng bộ giờ")
-              }
-              OutlinedButton(
+              )
+              AppOutlinedButton(
+                text = "Ngắt kết nối",
                 onClick = viewModel::disconnect,
+                icon = Icons.Rounded.BluetoothDisabled,
                 modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Rounded.BluetoothDisabled, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Ngắt kết nối")
-              }
+              )
             }
           } else {
             if (scanning || connection == ConnectionState.CONNECTING || connection == ConnectionState.DISCOVERING) {
@@ -254,24 +252,20 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Button(
+              AppPrimaryButton(
+                text = "Kết nối nhanh",
                 onClick = ::startQuickConnect,
                 enabled = !scanning && !busy,
+                icon = Icons.Rounded.BluetoothConnected,
                 modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Rounded.BluetoothConnected, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Kết nối nhanh")
-              }
-              FilledTonalButton(
+              )
+              AppTonalButton(
+                text = if (scanning) "Đang quét…" else "Quét BLE",
                 onClick = ::startScan,
                 enabled = !scanning && !busy,
+                icon = Icons.Rounded.Search,
                 modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (scanning) "Đang quét…" else "Quét BLE")
-              }
+              )
             }
             if (connection == ConnectionState.CONNECTING || connection == ConnectionState.DISCOVERING) {
               Row(
@@ -293,16 +287,20 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     // 2. Scanner filter & nearby devices
     item {
       SectionCard(
-        title = "Thiết bị xung quanh",
-        subtitle = if (devices.isEmpty()) "Nhấn Quét BLE để tìm đồng hồ đang phát sóng." else "Tìm thấy ${devices.size} thiết bị",
+        title = "Quét thiết bị",
+        subtitle = if (devices.isEmpty()) "Nhấn Quét BLE để tìm đồng hồ." else "Tìm thấy ${devices.size} thiết bị",
         icon = Icons.Rounded.SettingsInputAntenna,
         trailing = {
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
             Text(
               text = "Chỉ đồng hồ",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(end = 6.dp),
+              maxLines = 1,
+              softWrap = false,
             )
             Switch(checked = clocksOnly, onCheckedChange = viewModel::setClocksOnly)
           }
@@ -348,9 +346,16 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = "${device.address} · ${device.rssi} dBm · ${device.protocolHint.displayName}",
+              text = device.address,
               style = MaterialTheme.typography.bodySmall,
               fontFamily = FontFamily.Monospace,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "${device.rssi} dBm · ${device.protocolHint.displayName}",
+              style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -359,8 +364,16 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           FilledTonalButton(
             onClick = { viewModel.connect(device) },
             enabled = !busy && connection != ConnectionState.CONNECTING,
+            modifier = Modifier
+              .defaultMinSize(minWidth = 1.dp, minHeight = 40.dp)
+              .height(40.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
           ) {
-            Text(if (ready && deviceInfo?.address == device.address) "Nối lại" else "Kết nối")
+            Text(
+              text = if (ready && deviceInfo?.address == device.address) "Nối lại" else "Kết nối",
+              maxLines = 1,
+              softWrap = false,
+            )
           }
         }
       }
@@ -407,7 +420,8 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               }
             }
             TextButton(onClick = { showLogs = !showLogs }) {
-              Text(if (showLogs) "Thu gọn" else "Mở")
+              Text(if (showLogs) "Thu gọn" else "Mở", maxLines = 1, softWrap = false)
+              Spacer(Modifier.width(2.dp))
               Icon(
                 imageVector = if (showLogs) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = null,

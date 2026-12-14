@@ -5,7 +5,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,8 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,16 +24,11 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -54,7 +46,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epdclock.m3.ble.ConnectionState
@@ -66,8 +57,12 @@ import com.epdclock.m3.ble.OtaPhase
 import com.epdclock.m3.ble.OtaTarget
 import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.components.AppOutlinedButton
+import com.epdclock.m3.ui.components.AppPrimaryButton
+import com.epdclock.m3.ui.components.AppTonalButton
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.SectionCard
+import com.epdclock.m3.ui.components.SelectablePillButton
 import com.epdclock.m3.ui.components.StatusPill
 import kotlin.math.roundToInt
 
@@ -178,37 +173,27 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilledTonalButton(
+          AppTonalButton(
+            text = when {
+              checkingRelease -> "Đang tìm…"
+              latestRelease != null -> "Kiểm tra"
+              else -> "Kiểm tra bản mới"
+            },
             onClick = viewModel::checkGitHubRelease,
             enabled = !checkingRelease && !downloadingRelease && !otaProgress.phase.isActive,
+            icon = Icons.Rounded.CloudSync,
+            loading = checkingRelease,
             modifier = Modifier.weight(1f),
-          ) {
-            if (checkingRelease) {
-              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            } else {
-              Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(6.dp))
-            Text(if (checkingRelease) "Đang kiểm tra…" else "Kiểm tra bản mới", maxLines = 1)
-          }
+          )
           if (latestRelease != null) {
-            Button(
+            AppPrimaryButton(
+              text = if (downloadingRelease) "Đang tải…" else "Tải về máy",
               onClick = viewModel::downloadGitHubReleaseFirmware,
               enabled = !downloadingRelease && !otaProgress.phase.isActive,
+              icon = Icons.Rounded.CloudDownload,
+              loading = downloadingRelease,
               modifier = Modifier.weight(1f),
-            ) {
-              if (downloadingRelease) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(16.dp),
-                  strokeWidth = 2.dp,
-                  color = MaterialTheme.colorScheme.onPrimary,
-                )
-              } else {
-                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-              }
-              Spacer(Modifier.width(6.dp))
-              Text(if (downloadingRelease) "Đang tải…" else "Tải về máy", maxLines = 1)
-            }
+            )
           }
         }
       }
@@ -225,43 +210,45 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilledTonalButton(
+          AppTonalButton(
+            text = "Bản sẵn có",
             onClick = viewModel::loadBundledHmClockFirmware,
             enabled = !otaProgress.phase.isActive,
+            icon = Icons.Rounded.Memory,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Bản tích hợp sẵn", maxLines = 1)
-          }
-          OutlinedButton(
+          )
+          AppOutlinedButton(
+            text = "Chọn file…",
             onClick = { otaPicker.launch(arrayOf("*/*")) },
             enabled = !otaProgress.phase.isActive,
+            icon = Icons.Rounded.FolderOpen,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Chọn file…", maxLines = 1)
-          }
+          )
         }
 
-        FlowRow(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          listOf(
-            null to "Tự động",
-            OtaTarget.HMCLOCK_OTA to "HMCLOCK",
-            OtaTarget.DA14585_SUOTA to "DA14585 SUOTA",
-            OtaTarget.NRF52_SECURE_DFU to "nRF52 DFU",
-          ).forEach { (target, label) ->
-            FilterChip(
-              selected = otaTarget == target,
-              onClick = { viewModel.selectOtaTarget(target) },
-              enabled = !otaProgress.phase.isActive,
-              label = { Text(label) },
-            )
+        // Crisp 2×2 aligned target selector grid
+        val targets = listOf(
+          null to "Tự động",
+          OtaTarget.HMCLOCK_OTA to "HMCLOCK",
+          OtaTarget.DA14585_SUOTA to "DA14585 SUOTA",
+          OtaTarget.NRF52_SECURE_DFU to "nRF52 DFU",
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          targets.chunked(2).forEach { rowItems ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              rowItems.forEach { (target, label) ->
+                SelectablePillButton(
+                  label = label,
+                  selected = otaTarget == target,
+                  onClick = { viewModel.selectOtaTarget(target) },
+                  enabled = !otaProgress.phase.isActive,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
           }
         }
       }
@@ -291,7 +278,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             }
           }
         } ?: Text(
-          text = "Chưa chọn gói firmware nào. Hãy tải từ GitHub Release hoặc chọn bản tích hợp ở trên.",
+          text = "Chưa chọn gói firmware nào. Hãy tải từ GitHub Release hoặc chọn bản sẵn có ở trên.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -356,19 +343,18 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Button(
+          AppPrimaryButton(
+            text = "Bắt đầu cập nhật",
             onClick = viewModel::flashFirmware,
             enabled = ready && otaPackage != null && !otaProgress.phase.isActive,
+            icon = Icons.Rounded.SystemUpdateAlt,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Bắt đầu cập nhật")
-          }
+          )
           if (otaProgress.phase.isActive) {
-            OutlinedButton(onClick = viewModel::cancelFirmwareUpdate) {
-              Text("Hủy")
-            }
+            AppOutlinedButton(
+              text = "Hủy",
+              onClick = viewModel::cancelFirmwareUpdate,
+            )
           }
         }
       }
@@ -385,27 +371,21 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           effects.chunked(2).forEach { rowEffects ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               rowEffects.forEach { effect ->
-                FilledTonalButton(
+                AppTonalButton(
+                  text = effect.name,
                   onClick = { viewModel.triggerLed(effect) },
                   enabled = ready && !busy,
+                  icon = if (effect == LedEffect.STOP) Icons.Rounded.Stop else Icons.Rounded.Lightbulb,
                   modifier = Modifier.weight(1f),
-                ) {
-                  Icon(
-                    imageVector = if (effect == LedEffect.STOP) Icons.Rounded.Stop else Icons.Rounded.Lightbulb,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(Modifier.width(6.dp))
-                  Text(effect.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                )
               }
               if (rowEffects.size == 1) Spacer(modifier = Modifier.weight(1f))
             }
           }
-          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = viewModel::probeLed, enabled = ready && !busy) { Text("Kiểm tra LED") }
-            OutlinedButton(onClick = viewModel::readBootColor, enabled = ready && !busy) { Text("Màu khởi động") }
-            OutlinedButton(onClick = viewModel::readHourlyChime, enabled = ready && !busy) { Text("Báo giờ") }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppOutlinedButton("Kiểm tra", onClick = viewModel::probeLed, enabled = ready && !busy, modifier = Modifier.weight(1f))
+            AppOutlinedButton("Màu boot", onClick = viewModel::readBootColor, enabled = ready && !busy, modifier = Modifier.weight(1f))
+            AppOutlinedButton("Báo giờ", onClick = viewModel::readHourlyChime, enabled = ready && !busy, modifier = Modifier.weight(1f))
           }
           LedStatusBlock(ledStatus, ledFeatures)
         }
@@ -424,15 +404,19 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           Slider(value = onTenths, onValueChange = { onTenths = it }, valueRange = 1f..20f, steps = 18)
           Text("Tắt: ${offTenths.roundToInt()} × 0.1 s", style = MaterialTheme.typography.bodySmall)
           Slider(value = offTenths, onValueChange = { offTenths = it }, valueRange = 0f..20f, steps = 19)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppPrimaryButton(
+              text = "Lưu màu boot",
               onClick = { viewModel.saveBootColor(mask, onTenths.roundToInt(), offTenths.roundToInt()) },
               enabled = ready && !busy,
-            ) { Text("Lưu màu khởi động") }
-            FilledTonalButton(
+              modifier = Modifier.weight(1f),
+            )
+            AppTonalButton(
+              text = "Lưu báo giờ",
               onClick = { viewModel.saveHourlyChime(mask, onTenths.roundToInt(), offTenths.roundToInt()) },
               enabled = ready && !busy,
-            ) { Text("Lưu báo giờ") }
+              modifier = Modifier.weight(1f),
+            )
           }
         }
       }
@@ -447,12 +431,15 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             Text("Bật báo thức LED")
             Switch(checked = alarmEnabled, onCheckedChange = { alarmEnabled = it })
           }
-          OutlinedButton(onClick = { editingAlarmTime = true }) {
-            Text("Giờ báo %02d:%02d".format(alarmHour, alarmMinute))
-          }
+          AppOutlinedButton(
+            text = "Giờ báo %02d:%02d".format(alarmHour, alarmMinute),
+            onClick = { editingAlarmTime = true },
+            modifier = Modifier.fillMaxWidth(),
+          )
           ColorMaskRow(selected = setOf(alarmMask)) { option -> alarmMask = option }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppPrimaryButton(
+              text = "Lưu",
               onClick = {
                 viewModel.writeLedAlarm(
                   LedAlarmSchedule(
@@ -469,9 +456,10 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 )
               },
               enabled = ready && !busy,
-            ) { Text("Lưu") }
-            OutlinedButton(onClick = viewModel::readLedAlarm, enabled = ready && !busy) { Text("Đọc") }
-            OutlinedButton(onClick = viewModel::clearLedAlarm, enabled = ready && !busy) { Text("Xóa") }
+              modifier = Modifier.weight(1f),
+            )
+            AppOutlinedButton("Đọc", onClick = viewModel::readLedAlarm, enabled = ready && !busy, modifier = Modifier.weight(1f))
+            AppOutlinedButton("Xóa", onClick = viewModel::clearLedAlarm, enabled = ready && !busy, modifier = Modifier.weight(1f))
           }
         }
       }
@@ -495,12 +483,12 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ColorMaskRow(selected: Set<Int>, onToggle: (Int) -> Unit) {
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     COLOR_OPTIONS.forEach { (value, label) ->
       FilterChip(
         selected = value in selected,
         onClick = { onToggle(value) },
-        label = { Text(label) },
+        label = { Text(label, maxLines = 1, softWrap = false) },
       )
     }
   }

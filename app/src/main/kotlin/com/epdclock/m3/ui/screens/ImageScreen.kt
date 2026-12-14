@@ -11,18 +11,14 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,12 +32,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VideoLibrary
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +42,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -75,10 +68,13 @@ import com.epdclock.m3.ble.PanelSize
 import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.protocol.ImageProcessor
 import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.components.AppOutlinedButton
+import com.epdclock.m3.ui.components.AppPrimaryButton
+import com.epdclock.m3.ui.components.AppTonalButton
 import com.epdclock.m3.ui.components.SectionCard
 import java.util.Locale
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val connection by viewModel.connectionState.collectAsStateWithLifecycle()
@@ -197,27 +193,23 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          FilledTonalButton(
+          AppTonalButton(
+            text = "Chọn ảnh",
             onClick = {
               imagePicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
               )
             },
+            icon = Icons.Rounded.Image,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Chọn ảnh", maxLines = 1)
-          }
-          Button(
+          )
+          AppPrimaryButton(
+            text = "Gửi ảnh",
             onClick = viewModel::uploadImage,
             enabled = ready && preview != null && !busy,
+            icon = Icons.Rounded.Upload,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Gửi lên đồng hồ", maxLines = 1)
-          }
+          )
         }
 
         if (imageUploading || uploadStatus != null) {
@@ -262,48 +254,53 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Button(
+            AppPrimaryButton(
+              text = "Chọn Video/GIF",
               onClick = { mediaPicker.launch(arrayOf("video/*", "image/gif")) },
               enabled = ready && !busy && !animRunning,
+              icon = Icons.Rounded.VideoLibrary,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.Rounded.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Chọn Video / GIF", maxLines = 1)
-            }
-            FilledTonalButton(
+            )
+            AppTonalButton(
+              text = "Bad Apple",
               onClick = { viewModel.startBadAppleDemoAnimation() },
               enabled = ready && !busy && !animRunning,
+              icon = Icons.Rounded.PlayArrow,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Demo Bad Apple", maxLines = 1)
-            }
+            )
           }
 
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            FilterChip(
-              selected = animDither,
-              onClick = { viewModel.setAnimDither(!animDither) },
-              enabled = !animRunning,
-              label = { Text("Bật Dither (video màu)") },
-            )
-            Spacer(Modifier.weight(1f))
-            if (animRunning) {
-              OutlinedButton(onClick = viewModel::stopAnimation) {
-                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Dừng")
-              }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Bật Dither (video màu)",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+              )
+              Text(
+                text = "Giảm bệt mảng tối khi phát video hoặc ảnh màu",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
             }
+            Switch(
+              checked = animDither,
+              onCheckedChange = viewModel::setAnimDither,
+              enabled = !animRunning,
+            )
           }
 
           if (animRunning) {
+            AppOutlinedButton(
+              text = "Dừng phát",
+              onClick = viewModel::stopAnimation,
+              icon = Icons.Rounded.Stop,
+              modifier = Modifier.fillMaxWidth(),
+            )
             val p = animProgress
             if (p == null) {
               LinearProgressIndicator(
@@ -342,13 +339,13 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         icon = Icons.Rounded.Crop,
       ) {
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-          val fitModes = listOf(true to "Lấp đầy (Crop)", false to "Vừa khung (Fit)")
+          val fitModes = listOf(true to "Lấp đầy", false to "Vừa khung")
           fitModes.forEachIndexed { index, (crop, label) ->
             SegmentedButton(
               selected = imageCrop == crop,
               onClick = { viewModel.setImageCrop(crop) },
               shape = SegmentedButtonDefaults.itemShape(index, fitModes.size),
-              label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
             )
           }
         }
@@ -356,24 +353,20 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          OutlinedButton(
+          AppOutlinedButton(
+            text = "Xoay 90° ($imageRotation°)",
             onClick = viewModel::rotateImage90,
             enabled = preview != null,
+            icon = Icons.AutoMirrored.Rounded.RotateRight,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Xoay 90° ($imageRotation°)", maxLines = 1)
-          }
-          OutlinedButton(
+          )
+          AppOutlinedButton(
+            text = "Đặt lại",
             onClick = viewModel::resetImageTransform,
             enabled = preview != null,
+            icon = Icons.Rounded.Refresh,
             modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Đặt lại", maxLines = 1)
-          }
+          )
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -400,26 +393,27 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             enabled = preview != null,
           )
           Text(
-            text = "Căn ngang / dọc (hoặc kéo trực tiếp lên ảnh)",
+            text = "Căn ngang: ${(imagePanX * 100).roundToInt()}%",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Slider(
-              value = imagePanX,
-              onValueChange = { viewModel.setImagePan(it, imagePanY) },
-              valueRange = -1f..1f,
-              enabled = preview != null,
-              modifier = Modifier.weight(1f),
-            )
-            Slider(
-              value = imagePanY,
-              onValueChange = { viewModel.setImagePan(imagePanX, it) },
-              valueRange = -1f..1f,
-              enabled = preview != null,
-              modifier = Modifier.weight(1f),
-            )
-          }
+          Slider(
+            value = imagePanX,
+            onValueChange = { viewModel.setImagePan(it, imagePanY) },
+            valueRange = -1f..1f,
+            enabled = preview != null,
+          )
+          Text(
+            text = "Căn dọc: ${(imagePanY * 100).roundToInt()}%",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Slider(
+            value = imagePanY,
+            onValueChange = { viewModel.setImagePan(imagePanX, it) },
+            valueRange = -1f..1f,
+            enabled = preview != null,
+          )
         }
 
         Text(
@@ -434,7 +428,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               selected = imageDitherMode == mode,
               onClick = { viewModel.setImageDitherMode(mode) },
               shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-              label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              label = { Text(mode.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
             )
           }
         }
@@ -450,7 +444,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Column(modifier = Modifier.weight(1f)) {
@@ -462,8 +456,14 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             )
           }
           Box {
-            OutlinedButton(onClick = { panelMenuOpen = true }) {
-              Text(panel.sizeLabel)
+            OutlinedButton(
+              onClick = { panelMenuOpen = true },
+              modifier = Modifier
+                .defaultMinSize(minWidth = 1.dp, minHeight = 40.dp)
+                .height(40.dp),
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+              Text(panel.sizeLabel, maxLines = 1, softWrap = false)
             }
             DropdownMenu(
               expanded = panelMenuOpen,
@@ -482,14 +482,14 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           }
         }
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-          val modes = listOf(false to "Đen / Trắng", true to "3 màu (Đen/Trắng/Đỏ)")
+          val modes = listOf(false to "Đen / Trắng", true to "3 màu (+Đỏ)")
           modes.forEachIndexed { index, (red, label) ->
             SegmentedButton(
               selected = redEnabled == red,
               onClick = { viewModel.setRedEnabled(red) },
               shape = SegmentedButtonDefaults.itemShape(index, modes.size),
               enabled = !red || redCapable,
-              label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
             )
           }
         }

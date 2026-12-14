@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,7 +50,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -80,6 +79,9 @@ import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.ble.WeekStart
 import com.epdclock.m3.ui.ClockFace
 import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.components.AppOutlinedButton
+import com.epdclock.m3.ui.components.AppPrimaryButton
+import com.epdclock.m3.ui.components.AppTonalButton
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.SectionCard
 import com.epdclock.m3.ui.components.StatusPill
@@ -126,10 +128,10 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = hmStatus?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "--:--",
                 style = MaterialTheme.typography.displaySmall,
@@ -141,6 +143,8 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                   ?: if (ready) "Đang đọc giờ từ đồng hồ…" else "Kết nối đồng hồ để điều khiển",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
             if (isHmClock) {
@@ -156,25 +160,21 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Button(
+            AppPrimaryButton(
+              text = "Đồng bộ giờ",
               onClick = viewModel::syncTime,
               enabled = ready,
+              icon = Icons.Rounded.Sync,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Đồng bộ giờ")
-            }
+            )
             if (isHmClock) {
-              FilledTonalButton(
+              AppTonalButton(
+                text = "Làm mới EPD",
                 onClick = viewModel::quickRefreshHmClock,
                 enabled = ready,
+                icon = Icons.Rounded.Refresh,
                 modifier = Modifier.weight(1f),
-              ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Làm mới màn")
-              }
+              )
             }
           }
 
@@ -185,14 +185,14 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 onClick = { if (!hm24h) viewModel.toggleHmClockFormat() },
                 shape = SegmentedButtonDefaults.itemShape(0, 2),
                 enabled = ready,
-                label = { Text("Định dạng 24 giờ") },
+                label = { Text("Định dạng 24h", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               )
               SegmentedButton(
                 selected = !hm24h,
                 onClick = { if (hm24h) viewModel.toggleHmClockFormat() },
                 shape = SegmentedButtonDefaults.itemShape(1, 2),
                 enabled = ready,
-                label = { Text("12 giờ (SA/CH)") },
+                label = { Text("12h (SA/CH)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               )
             }
           }
@@ -205,17 +205,20 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       item {
         SectionCard(
           title = "15 mặt đồng hồ",
-          subtitle = if (ready) "Chạm thẻ bất kỳ để đổi màn hình ngay." else "Kết nối DLG-CLOCK để đổi mặt đồng hồ.",
+          subtitle = if (ready) "Chạm thẻ để đổi mặt ngay." else "Kết nối để đổi mặt đồng hồ.",
           icon = Icons.Rounded.GridView,
           trailing = {
             FilledTonalButton(
               onClick = viewModel::nextHmClockFace,
               enabled = ready,
-              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier
+                .defaultMinSize(minWidth = 1.dp, minHeight = 36.dp)
+                .height(36.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             ) {
               Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Kế tiếp")
+              Text("Kế tiếp", maxLines = 1, softWrap = false)
             }
           },
         ) {
@@ -265,10 +268,13 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               FilledTonalButton(
                 onClick = { viewModel.startHmClockTimer(mins) },
                 enabled = ready,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .defaultMinSize(minWidth = 1.dp, minHeight = 42.dp)
+                  .height(42.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
               ) {
-                Text("${mins}p")
+                Text("${mins}p", maxLines = 1, softWrap = false)
               }
             }
           }
@@ -276,56 +282,54 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            OutlinedButton(
+            AppOutlinedButton(
+              text = if (hmStatus?.timerState == 2) "Tiếp tục" else "Tạm dừng",
               onClick = viewModel::pauseHmClockTimer,
               enabled = ready,
+              icon = if (hmStatus?.timerState == 2) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(
-                imageVector = if (hmStatus?.timerState == 2) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(Modifier.width(6.dp))
-              Text(if (hmStatus?.timerState == 2) "Tiếp tục" else "Tạm dừng")
-            }
-            OutlinedButton(
+            )
+            AppOutlinedButton(
+              text = "Dừng",
               onClick = viewModel::stopHmClockTimer,
               enabled = ready,
+              icon = Icons.Rounded.Stop,
               modifier = Modifier.weight(1f),
-            ) {
-              Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Dừng")
-            }
+            )
           }
         }
       }
 
-      // 4. World Clock (Face 9)
+      // 4. World Clock (Face 9) — crisp 2-column × 3-row uniform grid
       item {
         SectionCard(
           title = "Giờ thế giới (Mặt 9)",
           subtitle = "Chọn múi giờ thứ 2 so với Việt Nam (UTC+7).",
           icon = Icons.Rounded.Public,
         ) {
-          FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            listOf(
-              Triple("Tokyo (+2h)", 120, "TOKYO"),
-              Triple("Singapore (+1h)", 60, "SINGAPORE"),
-              Triple("Dubai (-3h)", -180, "DUBAI"),
-              Triple("London (-7h)", -420, "LONDON"),
-              Triple("New York (-12h)", -720, "NEW YORK"),
-            ).forEach { (title, offsetMin, label) ->
-              FilledTonalButton(
-                onClick = { viewModel.setHmClockWorldTimezone(offsetMin, label) },
-                enabled = ready,
+          val zones = listOf(
+            Triple("Tokyo (+2h)", 120, "TOKYO"),
+            Triple("Singapore (+1h)", 60, "SINGAPORE"),
+            Triple("Dubai (-3h)", -180, "DUBAI"),
+            Triple("Moscow (-4h)", -240, "MOSCOW"),
+            Triple("London (-7h)", -420, "LONDON"),
+            Triple("New York (-12h)", -720, "NEW YORK"),
+          )
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            zones.chunked(2).forEach { rowZones ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Text(title)
+                rowZones.forEach { (title, offsetMin, label) ->
+                  AppTonalButton(
+                    text = title,
+                    onClick = { viewModel.setHmClockWorldTimezone(offsetMin, label) },
+                    enabled = ready,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                if (rowZones.size == 1) Spacer(Modifier.weight(1f))
               }
             }
           }
@@ -346,20 +350,18 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Button(
+            AppPrimaryButton(
+              text = "Hiệu chuẩn",
               onClick = viewModel::calibrateHmClock,
               enabled = ready && hmStatus?.canCalibrate == true,
               modifier = Modifier.weight(1f),
-            ) {
-              Text("Hiệu chuẩn")
-            }
-            FilledTonalButton(
+            )
+            AppTonalButton(
+              text = "Đọc trạng thái",
               onClick = viewModel::refreshHmClockStatus,
               enabled = ready,
               modifier = Modifier.weight(1f),
-            ) {
-              Text("Đọc trạng thái")
-            }
+            )
           }
         }
       }
@@ -377,7 +379,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 onClick = { viewModel.setWeekStart(start) },
                 shape = SegmentedButtonDefaults.itemShape(index, WeekStart.entries.size),
                 enabled = ready && isNrf52,
-                label = { Text(start.label) },
+                label = { Text(start.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               )
             }
           }
@@ -421,18 +423,16 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          OutlinedButton(
+          AppOutlinedButton(
+            text = "Bắt đầu ${formatTime(sleep.startHour, sleep.startMinute)}",
             onClick = { editingStart = true },
             modifier = Modifier.weight(1f),
-          ) {
-            Text("Bắt đầu ${formatTime(sleep.startHour, sleep.startMinute)}")
-          }
-          OutlinedButton(
+          )
+          AppOutlinedButton(
+            text = "Kết thúc ${formatTime(sleep.endHour, sleep.endMinute)}",
             onClick = { editingEnd = true },
             modifier = Modifier.weight(1f),
-          ) {
-            Text("Kết thúc ${formatTime(sleep.endHour, sleep.endMinute)}")
-          }
+          )
         }
         sleep.active?.let { active ->
           Text(
@@ -445,21 +445,19 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Button(
+          AppPrimaryButton(
+            text = "Lưu lịch ngủ",
             onClick = viewModel::saveSleepSchedule,
             enabled = ready,
             modifier = Modifier.weight(1f),
-          ) {
-            Text("Lưu lịch ngủ")
-          }
+          )
           if (!isHmClock) {
-            FilledTonalButton(
+            AppTonalButton(
+              text = "Đọc đồng hồ",
               onClick = viewModel::loadSleepSchedule,
               enabled = ready,
               modifier = Modifier.weight(1f),
-            ) {
-              Text("Đọc từ đồng hồ")
-            }
+            )
           }
         }
       }
@@ -507,7 +505,7 @@ private fun FaceGridTile(
   Surface(
     onClick = onClick,
     enabled = enabled,
-    modifier = modifier.height(78.dp),
+    modifier = modifier.height(74.dp),
     shape = RoundedCornerShape(14.dp),
     color = if (selected) {
       MaterialTheme.colorScheme.primaryContainer
@@ -540,7 +538,7 @@ private fun FaceGridTile(
         },
         modifier = Modifier.size(22.dp),
       )
-      Spacer(Modifier.height(5.dp))
+      Spacer(Modifier.height(6.dp))
       Text(
         text = faceShortName(face),
         style = MaterialTheme.typography.labelSmall,
@@ -551,7 +549,8 @@ private fun FaceGridTile(
           MaterialTheme.colorScheme.onSurface
         },
         textAlign = TextAlign.Center,
-        maxLines = 2,
+        maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
       )
     }
