@@ -1,0 +1,455 @@
+package com.epdclock.m3.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BluetoothConnected
+import androidx.compose.material.icons.rounded.BluetoothDisabled
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SettingsInputAntenna
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.epdclock.m3.ble.BleLogEvent
+import com.epdclock.m3.ble.ConnectionState
+import com.epdclock.m3.ble.LogDirection
+import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.components.InfoRow
+import com.epdclock.m3.ui.components.MetricTile
+import com.epdclock.m3.ui.components.SectionCard
+import com.epdclock.m3.ui.components.StatusPill
+import com.epdclock.m3.ui.components.label
+import com.epdclock.m3.ui.hasBlePermissions
+import com.epdclock.m3.ui.requiredBlePermissions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val devices by viewModel.scanResults.collectAsStateWithLifecycle()
+  val connection by viewModel.connectionState.collectAsStateWithLifecycle()
+  val scanning by viewModel.scanning.collectAsStateWithLifecycle()
+  val clocksOnly by viewModel.clocksOnly.collectAsStateWithLifecycle()
+  val deviceInfo by viewModel.deviceInfo.collectAsStateWithLifecycle()
+  val hmStatus by viewModel.hmClockStatus.collectAsStateWithLifecycle()
+  val battery by viewModel.battery.collectAsStateWithLifecycle()
+  val logs by viewModel.logs.collectAsStateWithLifecycle()
+  val busy by viewModel.busy.collectAsStateWithLifecycle()
+
+  var showLogs by remember { mutableStateOf(false) }
+  val ready = connection == ConnectionState.READY
+
+  val permissionLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestMultiplePermissions(),
+  ) { grants ->
+    if (grants.values.all { it }) {
+      viewModel.scan()
+    } else {
+      viewModel.setStatusMessage("Cần cấp quyền Bluetooth để quét đồng hồ.")
+    }
+  }
+
+  fun startScan() {
+    if (context.hasBlePermissions()) viewModel.scan()
+    else permissionLauncher.launch(requiredBlePermissions())
+  }
+
+  fun startQuickConnect() {
+    if (context.hasBlePermissions()) viewModel.quickConnect()
+    else permissionLauncher.launch(requiredBlePermissions())
+  }
+
+  LazyColumn(
+    modifier = modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    // 1. Hero status banner
+    item {
+      ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.elevatedCardColors(
+          containerColor = if (ready) {
+            MaterialTheme.colorScheme.primaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+        ),
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = if (ready) {
+                  deviceInfo?.name ?: "DLG-CLOCK"
+                } else {
+                  "Chưa kết nối đồng hồ"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (ready) {
+                  MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = if (ready) {
+                  deviceInfo?.address ?: "BLE GATT sẵn sàng"
+                } else {
+                  "Quét hoặc kết nối nhanh với đồng hồ DLG-CLOCK gần bạn"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = if (ready) FontFamily.Monospace else FontFamily.Default,
+                color = if (ready) {
+                  MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+              )
+            }
+            StatusPill(
+              text = connection.label,
+              containerColor = if (ready) {
+                MaterialTheme.colorScheme.primary
+              } else {
+                MaterialTheme.colorScheme.surface
+              },
+              contentColor = if (ready) {
+                MaterialTheme.colorScheme.onPrimary
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+          }
+
+          if (ready) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              MetricTile(
+                label = "Điện áp pin",
+                value = battery?.let { String.format(Locale.US, "%.2f V", it.volts) } ?: "—",
+                icon = Icons.Rounded.BatteryChargingFull,
+                modifier = Modifier.weight(1f),
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+              )
+              MetricTile(
+                label = "Màn hình",
+                value = hmStatus?.let { st ->
+                  if (st.uiWidth != null && st.uiHeight != null) "${st.uiWidth}×${st.uiHeight}" else null
+                } ?: deviceInfo?.panel?.sizeLabel ?: "212×104",
+                icon = Icons.Rounded.Watch,
+                modifier = Modifier.weight(1f),
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+              )
+              MetricTile(
+                label = "Nhiệt độ IC",
+                value = hmStatus?.temperatureC?.let { "$it °C" } ?: "—",
+                icon = Icons.Rounded.Thermostat,
+                modifier = Modifier.weight(1f),
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+              )
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Button(
+                onClick = viewModel::syncTime,
+                enabled = !busy,
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Đồng bộ giờ")
+              }
+              OutlinedButton(
+                onClick = viewModel::disconnect,
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(Icons.Rounded.BluetoothDisabled, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Ngắt kết nối")
+              }
+            }
+          } else {
+            if (scanning || connection == ConnectionState.CONNECTING || connection == ConnectionState.DISCOVERING) {
+              LinearProgressIndicator(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(6.dp)
+                  .clip(RoundedCornerShape(3.dp)),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Button(
+                onClick = ::startQuickConnect,
+                enabled = !scanning && !busy,
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(Icons.Rounded.BluetoothConnected, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Kết nối nhanh")
+              }
+              FilledTonalButton(
+                onClick = ::startScan,
+                enabled = !scanning && !busy,
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (scanning) "Đang quét…" else "Quét BLE")
+              }
+            }
+            if (connection == ConnectionState.CONNECTING || connection == ConnectionState.DISCOVERING) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                  text = "Đang thiết lập kênh BLE & tự đồng bộ giờ…",
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Scanner filter & nearby devices
+    item {
+      SectionCard(
+        title = "Thiết bị xung quanh",
+        subtitle = if (devices.isEmpty()) "Nhấn Quét BLE để tìm đồng hồ đang phát sóng." else "Tìm thấy ${devices.size} thiết bị",
+        icon = Icons.Rounded.SettingsInputAntenna,
+        trailing = {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+              text = "Chỉ đồng hồ",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(end = 6.dp),
+            )
+            Switch(checked = clocksOnly, onCheckedChange = viewModel::setClocksOnly)
+          }
+        },
+      ) {
+        if (devices.isEmpty()) {
+          Text(
+            text = "Hỗ trợ đồng hồ DLG-CLOCK (DA14585) và EPD-nRF52.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+
+    items(devices, key = { it.address }) { device ->
+      OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Bluetooth,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = device.displayName,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "${device.address} · ${device.rssi} dBm · ${device.protocolHint.displayName}",
+              style = MaterialTheme.typography.bodySmall,
+              fontFamily = FontFamily.Monospace,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          FilledTonalButton(
+            onClick = { viewModel.connect(device) },
+            enabled = !busy && connection != ConnectionState.CONNECTING,
+          ) {
+            Text(if (ready && deviceInfo?.address == device.address) "Nối lại" else "Kết nối")
+          }
+        }
+      }
+    }
+
+    // 3. Detailed telemetry when connected
+    if (deviceInfo != null) {
+      item {
+        val info = deviceInfo!!
+        SectionCard(
+          title = "Thông tin thiết bị",
+          icon = Icons.Rounded.Devices,
+          trailing = {
+            IconButton(onClick = viewModel::refreshBattery, enabled = ready && !busy) {
+              Icon(Icons.Rounded.Refresh, contentDescription = "Đọc lại pin")
+            }
+          },
+        ) {
+          InfoRow("Tên thiết bị", info.name ?: "Không rõ")
+          InfoRow("Địa chỉ MAC", info.address, mono = true)
+          InfoRow("Giao thức", info.protocol.displayName)
+          InfoRow("Tấm nền", info.panel?.label ?: "—")
+          InfoRow("MTU đàm phán", "${info.mtu} byte")
+          hmStatus?.let { st ->
+            HorizontalDivider()
+            InfoRow("Giờ trên đồng hồ", st.timeText, mono = true)
+            InfoRow("Trạng thái đồng bộ", if (st.isSynced) "Đã đồng bộ (${st.calMinute} phút)" else "Chưa đồng bộ")
+          }
+        }
+      }
+    }
+
+    // 4. Collapsible live BLE log
+    item {
+      SectionCard(
+        title = "Nhật ký BLE (${logs.size})",
+        subtitle = "Dùng khi cần kiểm tra gói tin GATT",
+        icon = Icons.Rounded.Terminal,
+        trailing = {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showLogs && logs.isNotEmpty()) {
+              IconButton(onClick = viewModel::clearLogs) {
+                Icon(Icons.Rounded.Delete, contentDescription = "Xóa nhật ký")
+              }
+            }
+            TextButton(onClick = { showLogs = !showLogs }) {
+              Text(if (showLogs) "Thu gọn" else "Mở")
+              Icon(
+                imageVector = if (showLogs) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
+        },
+      ) {
+        if (showLogs) {
+          if (logs.isEmpty()) {
+            Text(
+              text = "Chưa có gói tin BLE nào.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              logs.takeLast(50).forEach { event -> LogLine(event) }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LogLine(event: BleLogEvent) {
+  val color = when (event.direction) {
+    LogDirection.ERROR -> MaterialTheme.colorScheme.error
+    LogDirection.OUT -> MaterialTheme.colorScheme.primary
+    LogDirection.IN -> MaterialTheme.colorScheme.tertiary
+    LogDirection.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+  }
+  Text(
+    text = "${formatTime(event.timestamp)} ${event.direction.name.take(3)}  ${event.message}",
+    style = MaterialTheme.typography.bodySmall,
+    fontFamily = FontFamily.Monospace,
+    color = color,
+  )
+}
+
+private fun formatTime(timestamp: Long): String =
+  SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(timestamp))

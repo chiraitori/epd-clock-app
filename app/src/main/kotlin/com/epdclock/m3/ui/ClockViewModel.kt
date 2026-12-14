@@ -1,0 +1,1504 @@
+package com.epdclock.m3.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Movie
+import android.graphics.Paint
+import android.graphics.Path
+import android.net.Uri
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.epdclock.m3.ble.BatteryStatus
+import com.epdclock.m3.ble.BleDeviceInfo
+import com.epdclock.m3.ble.BleLogEvent
+import com.epdclock.m3.ble.BleManager
+import com.epdclock.m3.ble.ConnectionState
+import com.epdclock.m3.ble.CountdownRequest
+import com.epdclock.m3.ble.DateMark
+import com.epdclock.m3.ble.DeviceInfo
+import com.epdclock.m3.ble.DisplayModes
+import com.epdclock.m3.ble.GitHubFirmwareRelease
+import com.epdclock.m3.ble.GitHubReleaseClient
+import com.epdclock.m3.ble.HmClockFace
+import com.epdclock.m3.ble.HmClockStatus
+import com.epdclock.m3.ble.LedAlarmSchedule
+import com.epdclock.m3.ble.LedEffect
+import com.epdclock.m3.ble.LedPattern
+import com.epdclock.m3.ble.LedStatus
+import com.epdclock.m3.ble.OtaPackage
+import com.epdclock.m3.ble.OtaProgress
+import com.epdclock.m3.ble.OtaTarget
+import com.epdclock.m3.ble.OtaManager
+import com.epdclock.m3.ble.PanelSize
+import com.epdclock.m3.ble.ProtocolType
+import com.epdclock.m3.ble.SleepSchedule
+import com.epdclock.m3.ble.TodoConfig
+import com.epdclock.m3.ble.TodoRow
+import com.epdclock.m3.ble.WeekStart
+import com.epdclock.m3.protocol.EpdProtocol
+import com.epdclock.m3.protocol.ImageProcessor
+import com.epdclock.m3.protocol.VideoDecoder
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Clock face choices exposed by the Clock tab. */
+enum class ClockFace(val label: String) {
+  CLOCK("Clock face"),
+  CALENDAR("Calendar"),
+}
+
+/** Editable countdown form plus its last known run state. */
+data class CountdownUiState(
+  val date: LocalDate = LocalDate.now().plusDays(1),
+  val label: String = "",
+  val running: Boolean = false,
+)
+
+/**
+ * Application-scoped state holder for the whole Material 3 UI.
+ *
+ * It owns [BleManager] and [OtaManager] for the lifetime of the activity and
+ * re-publishes their flows as state ready for Compose. Every device operation is
+ * started on [viewModelScope] so the UI never blocks on GATT I/O.
+ */
+class ClockViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val ble = BleManager(application)
+  private val ota = OtaManager(application)
+
+  private val resolver get() = getApplication<Application>().contentResolver
+
+  // ------------------------------------------------------------ live BLE state
+
+  val connectionState: StateFlow<ConnectionState> = ble.connectionState
+  val deviceInfo: StateFlow<DeviceInfo?> = ble.deviceInfo
+  val battery: StateFlow<BatteryStatus?> = ble.battery
+  val scanResults: StateFlow<List<BleDeviceInfo>> = ble.scanResults
+  val bleError: StateFlow<String?> = ble.lastError
+
+  val otaProgress: StateFlow<OtaProgress> = ota.progress
+  val otaError: StateFlow<String?> = ota.lastError
+
+  private val _logs = MutableStateFlow<List<BleLogEvent>>(emptyList())
+  val logs: StateFlow<List<BleLogEvent>> = _logs.asStateFlow()
+
+  private val _scanning = MutableStateFlow(false)
+  val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+
+  private val _clocksOnly = MutableStateFlow(true)
+  val clocksOnly: StateFlow<Boolean> = _clocksOnly.asStateFlow()
+
+  private val _busy = MutableStateFlow(false)
+  val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+  private val _statusMessage = MutableStateFlow<String?>(null)
+  val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+  // ---------------------------------------------------------------- clock state
+
+  private val _weekStart = MutableStateFlow(WeekStart.SUNDAY)
+  val weekStart: StateFlow<WeekStart> = _weekStart.asStateFlow()
+
+  private val _clockFace = MutableStateFlow(ClockFace.CLOCK)
+  val clockFace: StateFlow<ClockFace> = _clockFace.asStateFlow()
+
+  private val _sleepSchedule = MutableStateFlow(SleepSchedule.DISABLED)
+  val sleepSchedule: StateFlow<SleepSchedule> = _sleepSchedule.asStateFlow()
+
+  private val _displayMode = MutableStateFlow<Int?>(null)
+  val displayMode: StateFlow<Int?> = _displayMode.asStateFlow()
+
+  private val _firmwareVersion = MutableStateFlow<Int?>(null)
+  val firmwareVersion: StateFlow<Int?> = _firmwareVersion.asStateFlow()
+
+  // -------------------------------------------------------------- HMCLOCK state
+
+  private val _hmClockStatus = MutableStateFlow<HmClockStatus?>(null)
+  val hmClockStatus: StateFlow<HmClockStatus?> = _hmClockStatus.asStateFlow()
+
+  private val _hmClockFace = MutableStateFlow(HmClockFace.CLOCK)
+  val hmClockFace: StateFlow<HmClockFace> = _hmClockFace.asStateFlow()
+
+  /** Firmware has no read-back for 12/24h, so this mirrors the last toggle. */
+  private val _hmClock24h = MutableStateFlow(true)
+  val hmClock24h: StateFlow<Boolean> = _hmClock24h.asStateFlow()
+
+  private val _hmEventDate = MutableStateFlow(LocalDate.now().plusDays(1))
+  val hmEventDate: StateFlow<LocalDate> = _hmEventDate.asStateFlow()
+
+  private val _hmEventTitle = MutableStateFlow("")
+  val hmEventTitle: StateFlow<String> = _hmEventTitle.asStateFlow()
+
+  private val _hmNoteDraft = MutableStateFlow("")
+  val hmNoteDraft: StateFlow<String> = _hmNoteDraft.asStateFlow()
+
+  // ---------------------------------------------------------------- image state
+
+  private val _panelSize = MutableStateFlow(PanelSize.P250x128)
+  val panelSize: StateFlow<PanelSize> = _panelSize.asStateFlow()
+
+  private val _redEnabled = MutableStateFlow(false)
+  val redEnabled: StateFlow<Boolean> = _redEnabled.asStateFlow()
+
+  private val _preview = MutableStateFlow<Bitmap?>(null)
+  val preview: StateFlow<Bitmap?> = _preview.asStateFlow()
+
+  private val _uploadProgress = MutableStateFlow(0)
+  val uploadProgress: StateFlow<Int> = _uploadProgress.asStateFlow()
+
+  private val _imageUploading = MutableStateFlow(false)
+  val imageUploading: StateFlow<Boolean> = _imageUploading.asStateFlow()
+
+  private val _uploadStatus = MutableStateFlow<String?>(null)
+  val uploadStatus: StateFlow<String?> = _uploadStatus.asStateFlow()
+
+  private val _imageCrop = MutableStateFlow(true)
+  val imageCrop: StateFlow<Boolean> = _imageCrop.asStateFlow()
+
+  private val _imageRotation = MutableStateFlow(0)
+  val imageRotation: StateFlow<Int> = _imageRotation.asStateFlow()
+
+  private val _imageZoom = MutableStateFlow(1f)
+  val imageZoom: StateFlow<Float> = _imageZoom.asStateFlow()
+
+  private val _imagePanX = MutableStateFlow(0f)
+  val imagePanX: StateFlow<Float> = _imagePanX.asStateFlow()
+
+  private val _imagePanY = MutableStateFlow(0f)
+  val imagePanY: StateFlow<Float> = _imagePanY.asStateFlow()
+
+  private val _imageContrast = MutableStateFlow(1.0f)
+  val imageContrast: StateFlow<Float> = _imageContrast.asStateFlow()
+
+  private val _imageDitherMode = MutableStateFlow(ImageProcessor.DitherMode.ATKINSON)
+  val imageDitherMode: StateFlow<ImageProcessor.DitherMode> = _imageDitherMode.asStateFlow()
+
+  private var sourceBitmap: Bitmap? = null
+  private var previewJob: Job? = null
+
+  // -------------------------------------------------------------- planner state
+
+  private val _todos = MutableStateFlow(TodoConfig(title = "Today"))
+  val todos: StateFlow<TodoConfig> = _todos.asStateFlow()
+
+  private val _dateMarks = MutableStateFlow<List<DateMark?>>(listOf(null, null, null))
+  val dateMarks: StateFlow<List<DateMark?>> = _dateMarks.asStateFlow()
+
+  private val _quotes = MutableStateFlow(
+    listOf(
+      "Make today count.",
+      "Small steps every day.",
+      "Done is better than perfect.",
+    ),
+  )
+  val quotes: StateFlow<List<String>> = _quotes.asStateFlow()
+
+  private val _selectedQuote = MutableStateFlow(0)
+  val selectedQuote: StateFlow<Int> = _selectedQuote.asStateFlow()
+
+  private val _currentQuote = MutableStateFlow<String?>(null)
+  val currentQuote: StateFlow<String?> = _currentQuote.asStateFlow()
+
+  private val _countdown = MutableStateFlow(CountdownUiState())
+  val countdown: StateFlow<CountdownUiState> = _countdown.asStateFlow()
+
+  // -------------------------------------------------------------- LED/OTA state
+
+  private val _ledStatus = MutableStateFlow<LedStatus?>(null)
+  val ledStatus: StateFlow<LedStatus?> = _ledStatus.asStateFlow()
+
+  private val _ledFeatures = MutableStateFlow(0)
+  val ledFeatures: StateFlow<Int> = _ledFeatures.asStateFlow()
+
+  private val _ledAlarm = MutableStateFlow(LedAlarmSchedule.DISABLED)
+  val ledAlarm: StateFlow<LedAlarmSchedule> = _ledAlarm.asStateFlow()
+
+  private val _otaPackage = MutableStateFlow<OtaPackage?>(null)
+  val otaPackage: StateFlow<OtaPackage?> = _otaPackage.asStateFlow()
+
+  private val _otaTarget = MutableStateFlow<OtaTarget?>(null)
+  val otaTarget: StateFlow<OtaTarget?> = _otaTarget.asStateFlow()
+
+  private val _latestRelease = MutableStateFlow<GitHubFirmwareRelease?>(null)
+  val latestRelease: StateFlow<GitHubFirmwareRelease?> = _latestRelease.asStateFlow()
+
+  private val _checkingRelease = MutableStateFlow(false)
+  val checkingRelease: StateFlow<Boolean> = _checkingRelease.asStateFlow()
+
+  private val _downloadingRelease = MutableStateFlow(false)
+  val downloadingRelease: StateFlow<Boolean> = _downloadingRelease.asStateFlow()
+
+  private val _releaseError = MutableStateFlow<String?>(null)
+  val releaseError: StateFlow<String?> = _releaseError.asStateFlow()
+
+  private val _animRunning = MutableStateFlow(false)
+  val animRunning: StateFlow<Boolean> = _animRunning.asStateFlow()
+
+  private val _animStatus = MutableStateFlow<String?>(null)
+  val animStatus: StateFlow<String?> = _animStatus.asStateFlow()
+
+  private val _animProgress = MutableStateFlow<Float?>(null)
+  val animProgress: StateFlow<Float?> = _animProgress.asStateFlow()
+
+  private val _animDither = MutableStateFlow(false)
+  val animDither: StateFlow<Boolean> = _animDither.asStateFlow()
+
+  private var animJob: Job? = null
+  private var otaUri: Uri? = null
+  private val autoSyncedAddresses = mutableSetOf<String>()
+
+  init {
+    viewModelScope.launch {
+      ble.logEvents.collect { event ->
+        _logs.update { current -> (current + event).takeLast(MAX_LOG_LINES) }
+      }
+    }
+    viewModelScope.launch {
+      ble.deviceInfo.collect { info ->
+        if (info == null) return@collect
+        info.panel?.let { _panelSize.value = it }
+        info.weekStart?.let { _weekStart.value = it }
+        _displayMode.value = info.displayMode
+        _firmwareVersion.value = info.firmwareVersion
+        if (info.protocol == ProtocolType.HMCLOCK) {
+          _hmClockFace.value = HmClockFace.from(info.displayMode) ?: _hmClockFace.value
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private fun launchAction(block: suspend () -> Unit) {
+    viewModelScope.launch {
+      _busy.value = true
+      try {
+        block()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Operation failed"
+      } finally {
+        _busy.value = false
+      }
+    }
+  }
+
+  fun setStatusMessage(message: String) {
+    _statusMessage.value = message
+  }
+
+  fun clearStatusMessage() {
+    _statusMessage.value = null
+  }
+
+  fun clearLogs() {
+    _logs.value = emptyList()
+  }
+
+  // -------------------------------------------------------------------- scan
+
+  fun setClocksOnly(enabled: Boolean) {
+    _clocksOnly.value = enabled
+  }
+
+  fun scan() {
+    viewModelScope.launch {
+      _scanning.value = true
+      try {
+        ble.scan(durationMs = 12_000, clocksOnly = _clocksOnly.value)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Scan failed"
+      } finally {
+        _scanning.value = false
+      }
+    }
+  }
+
+  fun connect(device: BleDeviceInfo) {
+    viewModelScope.launch {
+      _busy.value = true
+      try {
+        ble.connect(device.address)
+        ble.refreshBattery()
+        syncClockStateFromDevice()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Connection failed"
+      } finally {
+        _busy.value = false
+      }
+    }
+  }
+
+  fun connect(address: String) {
+    val known = ble.scanResults.value.firstOrNull { it.address == address }
+    connect(known ?: BleDeviceInfo(address, null, 0))
+  }
+
+  /** Scans briefly, then connects to the strongest clock found. */
+  fun quickConnect() {
+    viewModelScope.launch {
+      _scanning.value = true
+      _busy.value = true
+      try {
+        val results = ble.scan(durationMs = 6_000, clocksOnly = true)
+        val best = results.firstOrNull()
+        if (best == null) {
+          _statusMessage.value = "No EPD clock found nearby"
+        } else {
+          ble.connect(best.address)
+          ble.refreshBattery()
+          syncClockStateFromDevice()
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Quick connect failed"
+      } finally {
+        _scanning.value = false
+        _busy.value = false
+      }
+    }
+  }
+
+  fun disconnect() {
+    launchAction { ble.disconnect() }
+  }
+
+  fun refreshBattery() {
+    launchAction { ble.refreshBattery() }
+  }
+
+  /** Reads firmware-owned settings after connect and auto-syncs clock time if unsynced or drifted. */
+  private suspend fun syncClockStateFromDevice() {
+    val info = ble.deviceInfo.value ?: return
+    if (info.protocol == ProtocolType.HMCLOCK) {
+      val status = runCatching { ble.readHmClockStatus() }.getOrNull()
+      if (status != null) {
+        _hmClockStatus.value = status
+        if (!status.supportsRedPlane) {
+          _redEnabled.value = false
+        }
+        val clockDt = runCatching {
+          LocalDateTime.of(status.year, status.month, status.day, status.hour, status.minute, status.second)
+        }.getOrNull()
+        val driftSec = clockDt?.let { abs(Duration.between(it, LocalDateTime.now()).seconds) } ?: Long.MAX_VALUE
+        if (!status.isSynced || driftSec > 60L) {
+          runCatching {
+            ble.syncTime(DisplayModes.PRESERVE_FACE)
+            _hmClockStatus.value = ble.readHmClockStatus()
+            _statusMessage.value = "Đã tự động đồng bộ giờ với đồng hồ"
+          }
+        }
+      } else if (autoSyncedAddresses.add(info.address)) {
+        runCatching {
+          ble.syncTime(DisplayModes.PRESERVE_FACE)
+          _hmClockStatus.value = ble.readHmClockStatus()
+          _statusMessage.value = "Đã tự động đồng bộ giờ với đồng hồ"
+        }
+      }
+      runCatching { ble.readHmClockBattery() }
+      runCatching { _sleepSchedule.value = ble.readSleepSchedule() }
+      return
+    }
+    if (autoSyncedAddresses.add(info.address)) {
+      runCatching {
+        ble.syncTime(DisplayModes.PRESERVE_FACE)
+        _statusMessage.value = "Đã tự động đồng bộ giờ"
+      }
+    }
+    if (info.protocol != ProtocolType.NRF52) return
+    runCatching { ble.readSleepSchedule() }.getOrNull()?.let { _sleepSchedule.value = it }
+    runCatching { ble.readLedAlarm() }.getOrNull()?.let { _ledAlarm.value = it }
+  }
+
+  // ------------------------------------------------------------------- clock
+
+  fun syncTime() {
+    launchAction {
+      ble.syncTime(DisplayModes.PRESERVE_FACE)
+      if (ble.deviceInfo.value?.protocol == ProtocolType.HMCLOCK) {
+        runCatching { _hmClockStatus.value = ble.readHmClockStatus() }
+      }
+    }
+  }
+
+  fun selectClockFace(face: ClockFace) {
+    _clockFace.value = face
+    launchAction { ble.syncTime(clockModeFor(face)) }
+  }
+
+  private fun clockModeFor(face: ClockFace): Int {
+    val protocol = ble.deviceInfo.value?.protocol
+    return if (protocol == ProtocolType.DA14585) {
+      if (face == ClockFace.CLOCK) 2 else 1
+    } else {
+      if (face == ClockFace.CLOCK) DisplayModes.CLOCK_FACE else DisplayModes.CALENDAR
+    }
+  }
+
+  fun setWeekStart(weekStart: WeekStart) {
+    _weekStart.value = weekStart
+    launchAction {
+      ble.setWeekStart(weekStart)
+      ble.deviceInfo.value?.weekStart?.let { _weekStart.value = it }
+    }
+  }
+
+  fun updateSleepSchedule(schedule: SleepSchedule) {
+    _sleepSchedule.value = schedule
+  }
+
+  fun loadSleepSchedule() {
+    launchAction { _sleepSchedule.value = ble.readSleepSchedule() }
+  }
+
+  fun saveSleepSchedule() {
+    val schedule = _sleepSchedule.value
+    launchAction {
+      _sleepSchedule.value = ble.writeSleepSchedule(schedule)
+      _statusMessage.value = "Sleep schedule saved"
+    }
+  }
+
+  // --------------------------------------------------------------- HMCLOCK
+
+  fun refreshHmClockStatus() {
+    launchAction {
+      _hmClockStatus.value = ble.readHmClockStatus()
+      ble.refreshBattery()
+    }
+  }
+
+  fun toggleHmClockFormat() {
+    launchAction {
+      ble.toggleHmClockFormat()
+      _hmClock24h.value = !_hmClock24h.value
+      _statusMessage.value = if (_hmClock24h.value) "24-hour display" else "12-hour display"
+    }
+  }
+
+  fun selectHmClockFace(face: HmClockFace) {
+    launchAction {
+      ble.setHmClockFace(face)
+      val actual = HmClockFace.from(ble.deviceInfo.value?.displayMode) ?: face
+      _hmClockFace.value = actual
+      _statusMessage.value = if (actual == face) {
+        "Mặt: ${actual.label}"
+      } else {
+        "Đồng hồ đang ở ${actual.label} (cần OTA firmware 10 mặt nếu chưa lên)"
+      }
+    }
+  }
+
+  fun nextHmClockFace() {
+    launchAction {
+      ble.nextHmClockFace()
+      _hmClockFace.value = HmClockFace.from(ble.deviceInfo.value?.displayMode) ?: _hmClockFace.value
+      _statusMessage.value = "Mặt: ${_hmClockFace.value.label}"
+    }
+  }
+
+  fun quickRefreshHmClock() {
+    launchAction {
+      ble.refreshHmClock()
+      _statusMessage.value = "Screen refreshed"
+    }
+  }
+
+  fun calibrateHmClock() {
+    launchAction {
+      val delta = ble.calibrateHmClock()
+      _hmClockStatus.value = ble.readHmClockStatus()
+      _statusMessage.value = "Calibration applied (${delta}s)"
+    }
+  }
+
+  fun updateHmEventDate(date: LocalDate) {
+    _hmEventDate.value = date
+  }
+
+  fun updateHmEventTitle(title: String) {
+    _hmEventTitle.value = title.take(EpdProtocol.HMCLOCK_EVENT_TEXT_MAX)
+  }
+
+  fun sendHmClockEvent() {
+    val title = _hmEventTitle.value.trim()
+    val date = _hmEventDate.value
+    launchAction {
+      ble.sendHmClockEvent(date, title)
+      _hmClockFace.value = HmClockFace.EVENT
+      _statusMessage.value = "Event sent to the clock"
+    }
+  }
+
+  fun updateHmNoteDraft(text: String) {
+    _hmNoteDraft.value = text.take(EpdProtocol.HMCLOCK_NOTE_TEXT_MAX)
+  }
+
+  fun appendHmClockNote() {
+    val text = _hmNoteDraft.value
+    if (text.isBlank()) return
+    launchAction {
+      ble.appendHmClockNote(text)
+      _hmNoteDraft.value = ""
+      _statusMessage.value = "Note appended"
+    }
+  }
+
+  fun clearHmClockNote() {
+    launchAction {
+      ble.clearHmClockNote()
+      _statusMessage.value = "Note cleared"
+    }
+  }
+
+  fun startHmClockTimer(minutes: Int) {
+    launchAction {
+      ble.startHmClockTimer(minutes)
+      _hmClockFace.value = HmClockFace.TIMER
+      runCatching { _hmClockStatus.value = ble.readHmClockStatus() }
+      _statusMessage.value = "Timer started ($minutes min)"
+    }
+  }
+
+  fun pauseHmClockTimer() {
+    launchAction {
+      ble.pauseHmClockTimer()
+      runCatching { _hmClockStatus.value = ble.readHmClockStatus() }
+    }
+  }
+
+  fun stopHmClockTimer() {
+    launchAction {
+      ble.stopHmClockTimer()
+      runCatching { _hmClockStatus.value = ble.readHmClockStatus() }
+      _statusMessage.value = "Timer stopped"
+    }
+  }
+
+  fun setHmClockWorldTimezone(offsetMinutes: Int, label: String) {
+    launchAction {
+      ble.setHmClockWorldTimezone(offsetMinutes, label)
+      _hmClockFace.value = HmClockFace.WORLD
+      runCatching { _hmClockStatus.value = ble.readHmClockStatus() }
+      _statusMessage.value = "World clock: $label"
+    }
+  }
+
+  // ------------------------------------------------------------------- image
+
+  fun selectPanel(panel: PanelSize) {
+    _panelSize.value = panel
+    ble.setPanel(panel)
+    if (!panelSupportsRed(panel)) {
+      _redEnabled.value = false
+    }
+    renderPreview()
+  }
+
+  fun setImageCrop(crop: Boolean) {
+    _imageCrop.value = crop
+    renderPreview()
+  }
+
+  fun rotateImage90() {
+    _imageRotation.value = (_imageRotation.value + 90) % 360
+    renderPreview()
+  }
+
+  fun setImageZoom(zoom: Float) {
+    _imageZoom.value = zoom.coerceIn(0.5f, 3f)
+    renderPreview()
+  }
+
+  fun setImagePan(x: Float, y: Float) {
+    _imagePanX.value = x.coerceIn(-1f, 1f)
+    _imagePanY.value = y.coerceIn(-1f, 1f)
+    renderPreview()
+  }
+
+  fun setImageContrast(contrast: Float) {
+    _imageContrast.value = contrast.coerceIn(0.6f, 1.8f)
+    renderPreview()
+  }
+
+  fun setImageDitherMode(mode: ImageProcessor.DitherMode) {
+    _imageDitherMode.value = mode
+    renderPreview()
+  }
+
+  fun applyImageGesture(zoomFactor: Float, panDeltaX: Float, panDeltaY: Float) {
+    val newZoom = (_imageZoom.value * zoomFactor).coerceIn(0.5f, 3.0f)
+    _imageZoom.value = newZoom
+    // Map drag pixels to normalized [-1..1] pan; positive panX shifts image right.
+    val step = 0.004f / newZoom.coerceAtLeast(0.5f)
+    _imagePanX.value = (_imagePanX.value + panDeltaX * step).coerceIn(-1f, 1f)
+    _imagePanY.value = (_imagePanY.value + panDeltaY * step).coerceIn(-1f, 1f)
+    renderPreview()
+  }
+
+  fun resetImageTransform() {
+    _imageCrop.value = true
+    _imageRotation.value = 0
+    _imageZoom.value = 1f
+    _imagePanX.value = 0f
+    _imagePanY.value = 0f
+    _imageContrast.value = 1.0f
+    _imageDitherMode.value = ImageProcessor.DitherMode.ATKINSON
+    renderPreview()
+  }
+
+  fun setRedEnabled(enabled: Boolean) {
+    _redEnabled.value = enabled && panelSupportsRed(_panelSize.value)
+    renderPreview()
+  }
+
+  fun loadImage(uri: Uri) {
+    viewModelScope.launch {
+      try {
+        val bitmap = withContext(Dispatchers.IO) {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(resolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+              decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+              // Cap ultra-high MP images to ~1280px max edge before multi-step sampling
+              val maxDim = maxOf(info.size.width, info.size.height)
+              if (maxDim > 1280) {
+                val scale = 1280f / maxDim
+                decoder.setTargetSize(
+                  maxOf(1, (info.size.width * scale).toInt()),
+                  maxOf(1, (info.size.height * scale).toInt()),
+                )
+              }
+            }
+          } else {
+            resolver.openInputStream(uri)?.use { stream ->
+              BitmapFactory.decodeStream(stream)
+            }
+          }
+        }
+        if (bitmap == null) {
+          _statusMessage.value = "The selected image could not be decoded"
+          return@launch
+        }
+        sourceBitmap = bitmap
+        renderPreview()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Could not open the image"
+      }
+    }
+  }
+
+  fun reDitherPreview() {
+    renderPreview()
+  }
+
+  private fun renderPreview() {
+    val source = sourceBitmap ?: return
+    previewJob?.cancel()
+    previewJob = viewModelScope.launch {
+      val panel = _panelSize.value
+      val red = _redEnabled.value
+      val crop = _imageCrop.value
+      val rot = _imageRotation.value
+      val zoom = _imageZoom.value
+      val panX = _imagePanX.value
+      val panY = _imagePanY.value
+      val contrast = _imageContrast.value
+      val mode = _imageDitherMode.value
+      val rendered = withContext(Dispatchers.Default) {
+        val fitted = ImageProcessor.fitToPanel(source, panel, crop, rot, zoom, panX, panY, contrast = contrast)
+        val out = ImageProcessor.applyDitherMode(fitted, mode, withRed = red)
+        if (out !== fitted && !fitted.isRecycled) fitted.recycle()
+        out
+      }
+      _preview.value = rendered
+    }
+  }
+
+  fun uploadImage() {
+    val source = sourceBitmap
+    if (source == null) {
+      _statusMessage.value = "Pick an image first"
+      return
+    }
+    val info = ble.deviceInfo.value
+    val hmClock = info?.protocol == ProtocolType.HMCLOCK
+    val panel = _panelSize.value
+    val red = _redEnabled.value
+    val crop = _imageCrop.value
+    val rot = _imageRotation.value
+    val zoom = _imageZoom.value
+    val panX = _imagePanX.value
+    val panY = _imagePanY.value
+    val contrast = _imageContrast.value
+    val mode = _imageDitherMode.value
+    val columnMajor = panel.nrf52ColumnMajor
+    viewModelScope.launch {
+      _busy.value = true
+      _imageUploading.value = true
+      _uploadProgress.value = 0
+      _uploadStatus.value = "Đang xử lý & nén ảnh…"
+      try {
+        val planes = withContext(Dispatchers.Default) {
+          if (hmClock) {
+            ImageProcessor.processHmClock(
+              source = source,
+              panel = panel,
+              redEnabled = red,
+              crop = crop,
+              rotationDeg = rot,
+              zoom = zoom,
+              panX = panX,
+              panY = panY,
+              contrast = contrast,
+              ditherMode = mode,
+            )
+          } else {
+            ImageProcessor.process(
+              source = source,
+              panel = panel,
+              redEnabled = red,
+              crop = crop,
+              rotationDeg = rot,
+              zoom = zoom,
+              panX = panX,
+              panY = panY,
+              columnMajor = columnMajor,
+              contrast = contrast,
+              ditherMode = mode,
+            )
+          }
+        }
+        val totalBytes = planes.black.size + (planes.red?.size ?: 0)
+        _uploadStatus.value = "Đang truyền ảnh (${totalBytes / 1024} KB) · 0%"
+        ble.uploadImage(planes, panel) { percent ->
+          _uploadProgress.value = percent
+          val sentBytes = (totalBytes * percent) / 100
+          _uploadStatus.value = if (percent < 100) {
+            "Đang truyền ảnh · $percent% ($sentBytes / $totalBytes B)"
+          } else {
+            "Đang hiển thị lên màn hình E-Ink… 100%"
+          }
+        }
+        _uploadProgress.value = 100
+        _uploadStatus.value = "Đã gửi xong ảnh (100%)"
+        _statusMessage.value = "Image sent to the clock"
+        if (hmClock) _hmClockFace.value = HmClockFace.PICTURE
+      } catch (error: CancellationException) {
+        _uploadStatus.value = "Đã hủy gửi ảnh"
+        throw error
+      } catch (error: Exception) {
+        _uploadStatus.value = "Lỗi gửi ảnh: ${error.message ?: "failed"}"
+        _statusMessage.value = error.message ?: "Image upload failed"
+      } finally {
+        _imageUploading.value = false
+        _busy.value = false
+      }
+    }
+  }
+
+  private fun panelSupportsRed(panel: PanelSize): Boolean = when (panel) {
+    PanelSize.P296x128, PanelSize.P400x300, PanelSize.P800x480 -> true
+    PanelSize.P250x128 -> {
+      val info = ble.deviceInfo.value
+      info?.protocol == ProtocolType.HMCLOCK ||
+        (info?.protocol == ProtocolType.NRF52 && info.modelId == 2)
+    }
+    else -> false
+  }
+
+  // ----------------------------------------------------------------- planner
+
+  fun setTodosEnabled(enabled: Boolean) {
+    _todos.update { it.copy(enabled = enabled) }
+  }
+
+  fun setTodoTitle(title: String) {
+    _todos.update { it.copy(title = title.take(72)) }
+  }
+
+  fun addTodo(text: String) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    _todos.update { it.copy(rows = it.rows + TodoRow(trimmed)) }
+  }
+
+  fun toggleTodo(index: Int) {
+    _todos.update { config ->
+      config.copy(
+        rows = config.rows.mapIndexed { i, row ->
+          if (i == index) row.copy(done = !row.done) else row
+        },
+      )
+    }
+  }
+
+  fun toggleTodoRed(index: Int) {
+    _todos.update { config ->
+      config.copy(
+        rows = config.rows.mapIndexed { i, row ->
+          if (i == index) row.copy(red = !row.red) else row
+        },
+      )
+    }
+  }
+
+  fun removeTodo(index: Int) {
+    _todos.update { config ->
+      config.copy(rows = config.rows.filterIndexed { i, _ -> i != index })
+    }
+  }
+
+  fun loadTodos() {
+    launchAction {
+      val probe = ble.vnProbe()
+      val stored = ble.vnRead(probe.baseAddress + 16, EpdProtocol.TODO_CONFIG_SIZE)
+      _todos.value = EpdProtocol.decodeTodoConfig(stored)
+      _statusMessage.value = "Task list read from the clock"
+    }
+  }
+
+  fun saveTodos() {
+    launchAction {
+      ble.saveTodoConfig(_todos.value)
+      _statusMessage.value = "Task list saved"
+    }
+  }
+
+  fun updateDateMark(index: Int, mark: DateMark?) {
+    _dateMarks.update { current ->
+      current.mapIndexed { i, existing -> if (i == index) mark else existing }
+    }
+  }
+
+  fun loadDateMarks() {
+    launchAction {
+      val block = ble.readDateMarks()
+      val decoded = if (block == null) emptyList() else EpdProtocol.decodeDateMarks(block)
+      _dateMarks.value = List(DateMark.MAX_ROWS) { decoded.getOrNull(it) }
+      _statusMessage.value = "Date marks read from the clock"
+    }
+  }
+
+  fun saveDateMarks() {
+    val marks = _dateMarks.value.filterNotNull()
+    launchAction {
+      ble.saveDateMarks(marks)
+      _statusMessage.value = "Date marks saved"
+    }
+  }
+
+  fun selectQuote(index: Int) {
+    _selectedQuote.value = index.coerceIn(0, (_quotes.value.size - 1).coerceAtLeast(0))
+  }
+
+  fun addQuote(text: String) {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return
+    _quotes.update { it + trimmed }
+    _selectedQuote.value = (_quotes.value.size - 1).coerceAtLeast(0)
+  }
+
+  fun removeQuote(index: Int) {
+    _quotes.update { current -> current.filterIndexed { i, _ -> i != index } }
+    _selectedQuote.value = _selectedQuote.value.coerceAtMost((_quotes.value.size - 1).coerceAtLeast(0))
+  }
+
+  /** Reads the quote currently shown by the clock (VNTransport opcode 14). */
+  fun readQuoteFromClock() {
+    launchAction {
+      val reply = ble.vnRequest(EpdProtocol.VN_OP_QUOTE_READ)
+      val body = EpdProtocol.vnBody(reply)
+      val text = String(body, Charsets.UTF_8).trim('\u0000', ' ', '\n', '\r')
+      _currentQuote.value = text.ifBlank { null }
+      if (text.isNotBlank()) _statusMessage.value = "Quote read from the clock"
+    }
+  }
+
+  /** Pushes the selected local quote through the VNTransport quote commit opcode. */
+  fun sendQuoteToClock() {
+    val quote = _quotes.value.getOrNull(_selectedQuote.value) ?: return
+    launchAction {
+      val bytes = quote.toByteArray(Charsets.UTF_8)
+      ble.vnWriteBlob(
+        bytes = bytes,
+        beginOp = EpdProtocol.VN_OP_QUOTE_COMMIT,
+        beginBody = EpdProtocol.vnWriteConfigBody(EpdProtocol.crc32(bytes)),
+      )
+      _currentQuote.value = quote
+      _statusMessage.value = "Quote sent to the clock"
+    }
+  }
+
+  fun updateCountdownDate(date: LocalDate) {
+    _countdown.update { it.copy(date = date) }
+  }
+
+  fun updateCountdownLabel(label: String) {
+    _countdown.update { it.copy(label = label.take(16)) }
+  }
+
+  fun startCountdown() {
+    val state = _countdown.value
+    launchAction {
+      ble.startCountdown(
+        CountdownRequest(
+          year = state.date.year,
+          month = state.date.monthValue,
+          day = state.date.dayOfMonth,
+          label = state.label,
+        ),
+      )
+      _countdown.update { it.copy(running = true) }
+      _statusMessage.value = "Countdown started"
+    }
+  }
+
+  fun stopCountdown() {
+    launchAction {
+      ble.stopCountdown()
+      _countdown.update { it.copy(running = false) }
+      _statusMessage.value = "Countdown stopped"
+    }
+  }
+
+  // --------------------------------------------------------------- LED / OTA
+
+  fun triggerLed(effect: LedEffect, seconds: Int = 5) {
+    launchAction {
+      _ledStatus.value = ble.led(effect, seconds)
+      if (effect == LedEffect.PROBE) {
+        _ledFeatures.value = _ledStatus.value?.features ?: 0
+      }
+    }
+  }
+
+  fun probeLed() {
+    launchAction {
+      _ledStatus.value = ble.led(LedEffect.PROBE)
+      _ledFeatures.value = _ledStatus.value?.features ?: 0
+    }
+  }
+
+  fun readLedAlarm() {
+    launchAction {
+      _ledAlarm.value = ble.readLedAlarm() ?: LedAlarmSchedule.DISABLED
+      _statusMessage.value = "LED alarm read from the clock"
+    }
+  }
+
+  fun writeLedAlarm(alarm: LedAlarmSchedule) {
+    launchAction {
+      _ledAlarm.value = ble.writeLedAlarm(alarm) ?: LedAlarmSchedule.DISABLED
+      _statusMessage.value = "LED alarm saved"
+    }
+  }
+
+  fun clearLedAlarm() {
+    writeLedAlarm(LedAlarmSchedule.DISABLED)
+  }
+
+  fun saveBootColor(mask: Int, onTenths: Int, offTenths: Int) {
+    saveLedPattern(LedEffect.SAVE_BOOT_COLOR, mask, onTenths, offTenths)
+  }
+
+  fun saveHourlyChime(mask: Int, onTenths: Int, offTenths: Int) {
+    saveLedPattern(LedEffect.HOURLY_CHIME, mask, onTenths, offTenths)
+  }
+
+  fun readBootColor() {
+    launchAction { _ledStatus.value = ble.led(LedEffect.READ_BOOT_COLOR) }
+  }
+
+  fun readHourlyChime() {
+    launchAction { _ledStatus.value = ble.led(LedEffect.READ_HOURLY_CHIME) }
+  }
+
+  private fun saveLedPattern(effect: LedEffect, mask: Int, onTenths: Int, offTenths: Int) {
+    val pattern = try {
+      LedPattern(
+        groups = listOf(mask.coerceIn(1, 7)),
+        onTenths = onTenths.coerceIn(1, 20),
+        offTenths = offTenths.coerceIn(0, 20),
+      )
+    } catch (error: IllegalArgumentException) {
+      _statusMessage.value = error.message ?: "Invalid LED pattern"
+      return
+    }
+    launchAction {
+      _ledStatus.value = ble.led(effect, seconds = 0, pattern = pattern)
+      _statusMessage.value = "LED setting saved"
+    }
+  }
+
+  fun selectOtaTarget(target: OtaTarget?) {
+    _otaTarget.value = target
+    otaUri?.let { loadOtaPackage(it) }
+  }
+
+  fun loadOtaPackage(uri: Uri) {
+    otaUri = uri
+    viewModelScope.launch {
+      try {
+        _otaPackage.value = withContext(Dispatchers.IO) {
+          ota.loadPackage(uri, _otaTarget.value)
+        }
+        _statusMessage.value = "Firmware package loaded"
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Could not read the firmware package"
+      }
+    }
+  }
+
+  fun loadBundledHmClockFirmware() {
+    otaUri = null
+    _otaTarget.value = OtaTarget.HMCLOCK_OTA
+    viewModelScope.launch {
+      try {
+        _otaPackage.value = withContext(Dispatchers.IO) {
+          ota.loadBundledHmClockPackage()
+        }
+        _statusMessage.value = "Đã chọn firmware tích hợp (15 mặt đồng hồ)"
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Không đọc được firmware tích hợp"
+      }
+    }
+  }
+
+  fun checkGitHubRelease() {
+    if (_checkingRelease.value) return
+    viewModelScope.launch {
+      _checkingRelease.value = true
+      _releaseError.value = null
+      try {
+        val rel = GitHubReleaseClient.fetchLatestRelease()
+        _latestRelease.value = rel
+        _statusMessage.value = "Tìm thấy bản ${rel.tagName} trên GitHub"
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _releaseError.value = error.message ?: "Không kiểm tra được GitHub Release"
+      } finally {
+        _checkingRelease.value = false
+      }
+    }
+  }
+
+  fun downloadGitHubReleaseFirmware() {
+    val rel = _latestRelease.value
+    if (rel == null) {
+      checkGitHubRelease()
+      return
+    }
+    if (_downloadingRelease.value) return
+    otaUri = null
+    _otaTarget.value = OtaTarget.HMCLOCK_OTA
+    viewModelScope.launch {
+      _downloadingRelease.value = true
+      _releaseError.value = null
+      try {
+        val bytes = GitHubReleaseClient.downloadAsset(rel.downloadUrl)
+        _otaPackage.value = withContext(Dispatchers.IO) {
+          ota.parseHmClockReleaseBytes(bytes, rel.assetName, versionLabel = "GitHub ${rel.tagName}")
+        }
+        _statusMessage.value = "Đã tải ${rel.assetName} (${rel.tagName}) — sẵn sàng nạp OTA"
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        val msg = error.message ?: "Tải firmware từ GitHub thất bại"
+        _releaseError.value = msg
+        _statusMessage.value = msg
+      } finally {
+        _downloadingRelease.value = false
+      }
+    }
+  }
+
+  fun flashFirmware() {
+    val pkg = _otaPackage.value
+    val address = ble.deviceInfo.value?.address
+    if (pkg == null) {
+      _statusMessage.value = "Pick a firmware package first"
+      return
+    }
+    if (address == null) {
+      _statusMessage.value = "Connect to the clock before updating"
+      return
+    }
+    viewModelScope.launch {
+      try {
+        if (pkg.target == OtaTarget.HMCLOCK_OTA) {
+          // HMCLOCK OTA shares the 0xFF00 service with the app link, so the
+          // normal connection has to be released before the updater connects.
+          _statusMessage.value = "Releasing the clock for the update…"
+          runCatching { ble.disconnect() }
+          delay(400)
+        }
+        ota.flash(address, pkg)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Firmware update failed"
+      }
+    }
+  }
+
+  fun cancelFirmwareUpdate() {
+    ota.cancel()
+    setStatusMessage("Firmware update cancelled")
+  }
+
+  // ------------------------------------------------------- Animation streaming
+
+  fun setAnimDither(enabled: Boolean) {
+    _animDither.value = enabled
+  }
+
+  fun startBadAppleDemoAnimation(fps: Int = 6) {
+    val panel = _panelSize.value
+    launchAnimationStream("Demo Bad Apple!!", fps) {
+      buildBadAppleDemoPlanes(panel)
+    }
+  }
+
+  fun startGifAnimation(uri: Uri, fps: Int = 4) {
+    if (ble.deviceInfo.value?.protocol != ProtocolType.HMCLOCK) {
+      _statusMessage.value = "Chế độ Animation cần kết nối HMCLOCK"
+      return
+    }
+    val panel = _panelSize.value
+    val dither = _animDither.value
+    val crop = _imageCrop.value
+    animJob?.cancel()
+    animJob = viewModelScope.launch {
+      _animRunning.value = true
+      _animProgress.value = null
+      _animStatus.value = "Đang mở Video / GIF…"
+      var failed = false
+      val channel = Channel<ByteArray>(capacity = 32)
+      val stepMs = (1000L / fps.coerceIn(1, 12)).coerceAtLeast(80L)
+      var producer: Job? = null
+      try {
+        val app = getApplication<Application>()
+        val probe = withContext(Dispatchers.IO) {
+          val mime = app.contentResolver.getType(uri)?.lowercase() ?: ""
+          val header = app.contentResolver.openInputStream(uri)?.use { stream ->
+            ByteArray(6).also { buf -> stream.read(buf) }
+          } ?: ByteArray(0)
+          val isGif = header.size >= 6 && String(header, Charsets.US_ASCII).let { it == "GIF87a" || it == "GIF89a" }
+          val durMs = if (!isGif && (mime.startsWith("video/") || VideoDecoder.probeDurationMs(app, uri) > 0L)) {
+            VideoDecoder.probeDurationMs(app, uri)
+          } else {
+            -1L
+          }
+          isGif to durMs
+        }
+        val (isGif, durMs) = probe
+        val isVideo = !isGif && durMs >= 0L
+        val title = if (isVideo) "Video Stream" else "GIF Stream"
+        val totalHint = if (isVideo && durMs > 0L) (durMs / stepMs).toInt().coerceAtLeast(1) else null
+
+        producer = launch(Dispatchers.Default) {
+          var decodeErr: Throwable? = null
+          try {
+            if (isVideo) {
+              VideoDecoder.streamPackedFrames(
+                context = app,
+                uri = uri,
+                panel = panel,
+                stepMs = stepMs,
+                dither = dither,
+                crop = crop,
+                maxFrames = 3600,
+              ) { plane, _ ->
+                channel.send(plane)
+              }
+            } else {
+              streamGifToChannel(uri, panel, dither, crop, stepMs, channel)
+            }
+          } catch (t: CancellationException) {
+            throw t
+          } catch (t: Throwable) {
+            decodeErr = t
+          } finally {
+            channel.close(decodeErr)
+          }
+        }
+
+        ble.streamHmClockAnimationLive(
+          frames = channel,
+          totalHint = totalHint,
+          fps = fps,
+          cleanEvery = 25,
+          loop = true,
+        ) { idx, total, bytes ->
+          val cur = idx + 1
+          val safeTotal = total.coerceAtLeast(1)
+          _animProgress.value = (cur.toFloat() / safeTotal).coerceIn(0f, 1f)
+          val pct = ((cur * 100) / safeTotal).coerceIn(0, 100)
+          _animStatus.value = "$title · Khung $cur/$total ($pct%) · $bytes B RLE"
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        failed = true
+        _animStatus.value = "Lỗi animation: ${error.message}"
+        _statusMessage.value = error.message ?: "Animation failed"
+      } finally {
+        producer?.cancel()
+        channel.close()
+        _animRunning.value = false
+        _animProgress.value = null
+        if (!failed) {
+          _animStatus.value = "Đã dừng animation"
+        }
+      }
+    }
+  }
+
+  fun stopAnimation() {
+    animJob?.cancel()
+    animJob = null
+    _animRunning.value = false
+    _animProgress.value = null
+    _animStatus.value = "Đang dừng animation..."
+  }
+
+  private fun launchAnimationStream(title: String, fps: Int, loader: suspend () -> List<ByteArray>) {
+    if (ble.deviceInfo.value?.protocol != ProtocolType.HMCLOCK) {
+      _statusMessage.value = "Chế độ Animation cần kết nối HMCLOCK"
+      return
+    }
+    animJob?.cancel()
+    animJob = viewModelScope.launch {
+      _animRunning.value = true
+      _animProgress.value = null
+      _animStatus.value = "Đang chuẩn bị $title..."
+      var failed = false
+      try {
+        val planes = withContext(Dispatchers.Default) { loader() }
+        ble.streamHmClockAnimation(planes, fps = fps, cleanEvery = 20, loop = true) { idx, total, bytes ->
+          val cur = idx + 1
+          val safeTotal = total.coerceAtLeast(1)
+          _animProgress.value = (cur.toFloat() / safeTotal).coerceIn(0f, 1f)
+          val pct = (cur * 100) / safeTotal
+          _animStatus.value = "$title · Khung $cur/$total ($pct%) · $bytes B RLE"
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        failed = true
+        _animStatus.value = "Lỗi animation: ${error.message}"
+        _statusMessage.value = error.message ?: "Animation failed"
+      } finally {
+        _animRunning.value = false
+        _animProgress.value = null
+        if (!failed) {
+          _animStatus.value = "Đã dừng animation"
+        }
+      }
+    }
+  }
+
+  private fun buildBadAppleDemoPlanes(panel: PanelSize): List<ByteArray> {
+    val w = panel.width
+    val h = panel.height
+    val cx = w / 2f
+    val cy = h / 2f
+    val total = 90
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val out = ArrayList<ByteArray>(total)
+    for (idx in 0 until total) {
+      val phase = idx / 20
+      val darkBg = (phase % 2) == 1
+      val bg = if (darkBg) Color.BLACK else Color.WHITE
+      val fg = if (darkBg) Color.WHITE else Color.BLACK
+      canvas.drawColor(bg)
+      paint.color = fg
+      paint.style = Paint.Style.FILL
+      when {
+        idx < 20 -> {
+          val p = idx / 20f
+          val r = 12f + 24f * sin((minOf(1f, p * 1.4f) * PI / 2).toFloat())
+          val ay = 20f + (cy - 20f) * minOf(1f, p * 1.5f)
+          canvas.drawCircle(cx, ay, r, paint)
+          val ang = p * 2.5f * PI.toFloat()
+          paint.color = bg
+          canvas.drawCircle(cx + r * 0.72f * cos(ang), ay + r * 0.72f * sin(ang), maxOf(6f, r * 0.5f), paint)
+        }
+        idx < 45 -> {
+          val p = (idx - 20) / 25f
+          val r = 38f
+          canvas.drawArc(cx - r, cy - r, cx + r, cy + r, p * 360f, 180f, true, paint)
+          val rad = p * 2f * PI.toFloat()
+          val r2 = r / 2f
+          val c1x = cx + r2 * cos(rad)
+          val c1y = cy + r2 * sin(rad)
+          val c2x = cx - r2 * cos(rad)
+          val c2y = cy - r2 * sin(rad)
+          canvas.drawCircle(c1x, c1y, r2, paint)
+          paint.color = bg
+          canvas.drawCircle(c2x, c2y, r2, paint)
+          canvas.drawCircle(c1x, c1y, 5f, paint)
+          paint.color = fg
+          canvas.drawCircle(c2x, c2y, 5f, paint)
+        }
+        idx < 72 -> {
+          val p = (idx - 45) / 27f
+          val sway = sin((p * 6f * PI).toFloat())
+          val dx = cx + 32f * sin((p * 2f * PI).toFloat())
+          val dy = cy + 6f * abs(cos((p * 4f * PI).toFloat())) - 8f
+          canvas.drawCircle(dx, dy - 18f, 8f, paint)
+          val body = Path().apply {
+            moveTo(dx, dy - 10f)
+            lineTo(dx - 16f, dy + 22f)
+            lineTo(dx + 16f, dy + 22f)
+            close()
+          }
+          canvas.drawPath(body, paint)
+          paint.strokeWidth = 4f
+          canvas.drawLine(dx - 22f, dy - 10f + 12f * sway, dx + 22f, dy - 10f - 12f * sway, paint)
+          paint.style = Paint.Style.FILL
+          for (b in 0 until 14) {
+            val bx = 8f + b * 14f
+            val bh = 10f + 18f * abs(sin((p * 8f * PI + b * 0.6).toFloat()))
+            canvas.drawRect(bx, h - bh, bx + 9f, h.toFloat(), paint)
+          }
+        }
+        else -> {
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = 3f
+          canvas.drawRect(6f, 6f, w - 7f, h - 7f, paint)
+          paint.style = Paint.Style.FILL
+          paint.textSize = 24f
+          paint.isFakeBoldText = true
+          paint.textAlign = Paint.Align.CENTER
+          canvas.drawText("BAD APPLE!!", cx, cy - 2f, paint)
+          paint.textSize = 12f
+          canvas.drawText("HMCLOCK 2.13 STREAM", cx, cy + 20f, paint)
+        }
+      }
+      out += ImageProcessor.processHmClock(bmp, panel, redEnabled = false, crop = true, dither = false).black
+    }
+    bmp.recycle()
+    return out
+  }
+
+  private fun streamGifToChannel(
+    uri: Uri,
+    panel: PanelSize,
+    dither: Boolean,
+    crop: Boolean,
+    stepMs: Long,
+    channel: Channel<ByteArray>,
+  ) {
+    val bytes = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+      ?: throw IllegalStateException("Không mở được file GIF")
+    var emitted = 0
+    var reusableBmp: Bitmap? = null
+    var accMs = stepMs.toInt()
+    val stepInt = stepMs.toInt().coerceAtLeast(60)
+    val maxOutputFrames = 3600
+    try {
+      com.epdclock.m3.protocol.GifDecoder.streamRaw(bytes) { w, h, pixels, delayMs ->
+        accMs += delayMs.coerceAtLeast(20)
+        if (accMs >= stepInt) {
+          accMs = 0
+          val bmp = reusableBmp?.takeIf { !it.isRecycled && it.width == w && it.height == h }
+            ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+              reusableBmp?.recycle()
+              reusableBmp = it
+            }
+          bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+          val plane = ImageProcessor.processHmClock(bmp, panel, redEnabled = false, crop = crop, dither = dither).black
+          runBlocking(Dispatchers.IO) { channel.send(plane) }
+          emitted++
+        }
+        emitted < maxOutputFrames
+      }
+    } finally {
+      reusableBmp?.takeIf { !it.isRecycled }?.recycle()
+    }
+    if (emitted > 0) return
+
+    @Suppress("DEPRECATION")
+    val movie = Movie.decodeByteArray(bytes, 0, bytes.size)
+      ?: throw IllegalStateException("File không phải GIF hoặc Video hợp lệ")
+    val duration = movie.duration().coerceAtLeast(100)
+    val maxFrames = 3600
+    val actualStep = maxOf(stepInt, duration / maxFrames)
+    val bmp = Bitmap.createBitmap(panel.width, panel.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val mw = movie.width().coerceAtLeast(1).toFloat()
+    val mh = movie.height().coerceAtLeast(1).toFloat()
+    val scale = if (crop) maxOf(panel.width / mw, panel.height / mh) else minOf(panel.width / mw, panel.height / mh)
+    val dx = (panel.width - mw * scale) / 2f
+    val dy = (panel.height - mh * scale) / 2f
+    var t = 0
+    try {
+      while (t < duration && emitted < maxFrames) {
+        canvas.drawColor(Color.WHITE)
+        canvas.save()
+        canvas.translate(dx, dy)
+        canvas.scale(scale, scale)
+        movie.setTime(t)
+        movie.draw(canvas, 0f, 0f)
+        canvas.restore()
+        val plane = ImageProcessor.processHmClock(bmp, panel, redEnabled = false, crop = true, dither = dither).black
+        runBlocking(Dispatchers.IO) { channel.send(plane) }
+        emitted++
+        t += actualStep
+      }
+    } finally {
+      bmp.recycle()
+    }
+    if (emitted == 0) throw IllegalStateException("GIF không có frame nào")
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    animJob?.cancel()
+    runCatching { ble.close() }
+    runCatching { ota.close() }
+  }
+
+  private companion object {
+    const val MAX_LOG_LINES = 300
+  }
+}
