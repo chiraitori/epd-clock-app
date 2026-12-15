@@ -18,13 +18,18 @@ package com.epdclock.m3.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 private val DarkColorScheme = darkColorScheme(
     primary = primaryDark,
@@ -33,13 +38,22 @@ private val DarkColorScheme = darkColorScheme(
     tertiary = tertiaryDark
 )
 
-private val LightColorScheme = lightColorScheme(
+private val LightColorScheme = expressiveLightColorScheme().copy(
     primary = primaryLight,
     primaryContainer = primaryContainerLight,
     secondary = secondaryLight,
     tertiary = tertiaryLight
 )
 
+val AppShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EPDClockM3Theme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -56,8 +70,10 @@ fun EPDClockM3Theme(
         else -> LightColorScheme
     }
 
-    MaterialTheme(
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
+        shapes = AppShapes,
         typography = Typography,
         content = content
     )

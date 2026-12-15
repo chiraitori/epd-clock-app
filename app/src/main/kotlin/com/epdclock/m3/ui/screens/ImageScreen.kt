@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -43,6 +45,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +77,7 @@ import com.epdclock.m3.ui.components.SectionCard
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val connection by viewModel.connectionState.collectAsStateWithLifecycle()
@@ -138,16 +142,17 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           "Chọn ảnh từ thư viện để xem trước và gửi lên mặt Ảnh (Mặt 2)."
         },
         icon = Icons.Rounded.Image,
+        badgeShape = MaterialShapes.Clover4Leaf.toShape(),
       ) {
         val bitmap = preview
         // Simulated white E-Ink bezel housing
         Surface(
           modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(16.dp),
+          shape = MaterialTheme.shapes.small,
           color = Color(0xFFF3F3EE),
           tonalElevation = 1.dp,
         ) {
-          val screenShape = RoundedCornerShape(8.dp)
+          val screenShape = MaterialTheme.shapes.extraSmall
           Box(
             modifier = Modifier
               .fillMaxWidth()
@@ -221,7 +226,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
+                .clip(CircleShape),
             )
           } else {
             LinearProgressIndicator(
@@ -229,7 +234,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
+                .clip(CircleShape),
             )
           }
           Text(
@@ -294,7 +299,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 modifier = Modifier
                   .fillMaxWidth()
                   .height(8.dp)
-                  .clip(RoundedCornerShape(4.dp)),
+                  .clip(CircleShape),
               )
             } else {
               val animatedP by animateFloatAsState(targetValue = p, label = "animProgress")
@@ -303,7 +308,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 modifier = Modifier
                   .fillMaxWidth()
                   .height(8.dp)
-                  .clip(RoundedCornerShape(4.dp)),
+                  .clip(CircleShape),
               )
             }
           }

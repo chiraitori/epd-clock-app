@@ -1,5 +1,6 @@
 package com.epdclock.m3.ui.components
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,23 +15,31 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -54,20 +63,23 @@ val ConnectionState.label: String
   }
 
 /**
- * Clean Material 3 card with subtle hairline border and optional leading icon badge.
+ * Material 3 Expressive card with M3 shape tokens and an expressive [MaterialShapes] icon badge.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SectionCard(
   title: String,
   modifier: Modifier = Modifier,
   subtitle: String? = null,
   icon: ImageVector? = null,
+  badgeShape: Shape? = null,
   trailing: (@Composable () -> Unit)? = null,
   content: @Composable ColumnScope.() -> Unit,
 ) {
+  val iconShape = badgeShape ?: MaterialShapes.Square.toShape()
   OutlinedCard(
     modifier = modifier.fillMaxWidth(),
-    shape = RoundedCornerShape(20.dp),
+    shape = MaterialTheme.shapes.medium,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
     colors = CardDefaults.outlinedCardColors(
       containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -86,9 +98,9 @@ fun SectionCard(
       ) {
         if (icon != null) {
           Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = iconShape,
             color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(38.dp),
           ) {
             Box(contentAlignment = Alignment.Center) {
               Icon(
@@ -126,7 +138,8 @@ fun SectionCard(
   }
 }
 
-/** Uniform-height primary button with compact padding so narrow phone columns never wrap or clip. */
+/** Uniform-height primary button with M3 Expressive morphing press shapes. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppPrimaryButton(
   text: String,
@@ -138,6 +151,7 @@ fun AppPrimaryButton(
 ) {
   Button(
     onClick = onClick,
+    shapes = ButtonDefaults.shapes(),
     enabled = enabled,
     modifier = modifier
       .defaultMinSize(minWidth = 1.dp, minHeight = AppButtonHeight)
@@ -153,7 +167,8 @@ fun AppPrimaryButton(
   }
 }
 
-/** Uniform-height tonal button matching [AppPrimaryButton] pixel-for-pixel. */
+/** Uniform-height tonal button matching [AppPrimaryButton] with M3 Expressive shapes. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppTonalButton(
   text: String,
@@ -165,6 +180,7 @@ fun AppTonalButton(
 ) {
   FilledTonalButton(
     onClick = onClick,
+    shapes = ButtonDefaults.shapes(),
     enabled = enabled,
     modifier = modifier
       .defaultMinSize(minWidth = 1.dp, minHeight = AppButtonHeight)
@@ -180,7 +196,8 @@ fun AppTonalButton(
   }
 }
 
-/** Uniform-height outlined button matching [AppPrimaryButton] pixel-for-pixel. */
+/** Uniform-height outlined button matching [AppPrimaryButton] with M3 Expressive shapes. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppOutlinedButton(
   text: String,
@@ -191,6 +208,7 @@ fun AppOutlinedButton(
 ) {
   OutlinedButton(
     onClick = onClick,
+    shapes = ButtonDefaults.shapes(),
     enabled = enabled,
     modifier = modifier
       .defaultMinSize(minWidth = 1.dp, minHeight = AppButtonHeight)
@@ -206,6 +224,7 @@ fun AppOutlinedButton(
   }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppButtonContent(
   text: String,
@@ -218,9 +237,8 @@ private fun AppButtonContent(
     horizontalArrangement = Arrangement.Center,
   ) {
     if (loading) {
-      CircularProgressIndicator(
-        modifier = Modifier.size(16.dp),
-        strokeWidth = 2.dp,
+      LoadingIndicator(
+        modifier = Modifier.size(18.dp),
         color = progressColor,
       )
       Spacer(Modifier.width(6.dp))
@@ -241,7 +259,49 @@ private fun AppButtonContent(
   }
 }
 
-/** Equal-width selectable pill card for uniform grids (no ragged FlowRow edges). */
+/** Expressive shape-morphing hero icon badge / ContainedLoadingIndicator. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ExpressiveHeroBadge(
+  icon: ImageVector,
+  active: Boolean,
+  loading: Boolean = false,
+  modifier: Modifier = Modifier,
+) {
+  if (loading) {
+    ContainedLoadingIndicator(
+      modifier = modifier.size(46.dp),
+      containerColor = MaterialTheme.colorScheme.primaryContainer,
+      indicatorColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
+  } else {
+    val shape = if (active) MaterialShapes.Cookie9Sided.toShape() else MaterialShapes.Square.toShape()
+    Surface(
+      shape = shape,
+      color = if (active) {
+        MaterialTheme.colorScheme.primary
+      } else {
+        MaterialTheme.colorScheme.secondaryContainer
+      },
+      modifier = modifier.size(46.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = if (active) {
+            MaterialTheme.colorScheme.onPrimary
+          } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          },
+          modifier = Modifier.size(22.dp),
+        )
+      }
+    }
+  }
+}
+
+/** Equal-width selectable pill card with M3 Expressive corner morphing on selection. */
 @Composable
 fun SelectablePillButton(
   label: String,
@@ -251,11 +311,15 @@ fun SelectablePillButton(
   enabled: Boolean = true,
   showCheck: Boolean = true,
 ) {
+  val cornerRadius by animateDpAsState(
+    targetValue = if (selected) 22.dp else 12.dp,
+    label = "pillShapeMorph",
+  )
   Surface(
     onClick = onClick,
     enabled = enabled,
     modifier = modifier.height(40.dp),
-    shape = RoundedCornerShape(12.dp),
+    shape = RoundedCornerShape(cornerRadius),
     color = if (selected) {
       MaterialTheme.colorScheme.secondaryContainer
     } else {
@@ -305,7 +369,8 @@ fun SelectablePillButton(
   }
 }
 
-/** Compact metric tile used in dashboard hero headers. */
+/** Compact metric tile used in dashboard hero headers with an M3 Expressive icon badge. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MetricTile(
   label: String,
@@ -317,19 +382,27 @@ fun MetricTile(
 ) {
   Surface(
     modifier = modifier,
-    shape = RoundedCornerShape(14.dp),
+    shape = MaterialTheme.shapes.small,
     color = containerColor,
   ) {
     Column(
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(18.dp),
-      )
+      Surface(
+        shape = MaterialShapes.Square.toShape(),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        modifier = Modifier.size(28.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
       Text(
         text = value,
         style = MaterialTheme.typography.titleSmall,
@@ -351,7 +424,8 @@ fun MetricTile(
   }
 }
 
-/** Small rounded status pill. */
+/** Small rounded status pill using M3 Pill shape. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StatusPill(
   text: String,
@@ -361,7 +435,7 @@ fun StatusPill(
 ) {
   Surface(
     modifier = modifier,
-    shape = RoundedCornerShape(999.dp),
+    shape = MaterialShapes.Pill.toShape(),
     color = containerColor,
   ) {
     Text(

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
@@ -22,6 +21,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -71,7 +71,7 @@ private enum class AppTab(
   OTA("Cập nhật", "Firmware OTA", Icons.Rounded.SystemUpdateAlt),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
   val context = LocalContext.current
@@ -149,7 +149,7 @@ fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
             Surface(
               onClick = { selectedTab = AppTab.CONNECT.ordinal },
               modifier = Modifier.height(34.dp),
-              shape = RoundedCornerShape(999.dp),
+              shape = CircleShape,
               color = if (ready) {
                 MaterialTheme.colorScheme.primaryContainer
               } else {
@@ -191,8 +191,8 @@ fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
             }
             FilledTonalIconButton(
               onClick = ::quickConnectOrDisconnect,
+              shapes = IconButtonDefaults.shapes(),
               modifier = Modifier.size(34.dp),
-              shape = CircleShape,
               colors = IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
               ),

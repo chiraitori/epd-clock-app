@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
@@ -25,9 +25,11 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -36,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +71,7 @@ import kotlin.math.roundToInt
 
 private val COLOR_OPTIONS = listOf(1 to "Đỏ", 2 to "Xanh lá", 4 to "Xanh dương")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val connection by viewModel.connectionState.collectAsStateWithLifecycle()
@@ -125,6 +128,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         title = "Cập nhật từ GitHub Release",
         subtitle = "Nguồn: github.com/${GitHubReleaseClient.DEFAULT_REPO}",
         icon = Icons.Rounded.CloudSync,
+        badgeShape = MaterialShapes.SoftBurst.toShape(),
         trailing = {
           latestRelease?.let { rel ->
             StatusPill(
@@ -139,7 +143,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           val rel = latestRelease!!
           Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surface,
           ) {
             Column(
@@ -260,11 +264,12 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         title = "Nạp firmware qua BLE (OTA)",
         subtitle = "Kênh 0xFF00 sẽ tự chuyển sang chế độ nạp và khởi động lại đồng hồ khi hoàn tất.",
         icon = Icons.Rounded.SystemUpdateAlt,
+        badgeShape = MaterialShapes.Cookie4Sided.toShape(),
       ) {
         otaPackage?.let { pkg ->
           Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surface,
           ) {
             Column(
@@ -311,7 +316,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
+                .clip(CircleShape),
             )
           } else {
             LinearProgressIndicator(
@@ -319,7 +324,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(4.dp)),
+                .clip(CircleShape),
             )
           }
           Text(

@@ -1,7 +1,9 @@
 package com.epdclock.m3.ui.screens
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,14 +52,16 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -70,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -101,6 +106,7 @@ import com.epdclock.m3.ui.ClockViewModel
 import com.epdclock.m3.ui.components.AppOutlinedButton
 import com.epdclock.m3.ui.components.AppPrimaryButton
 import com.epdclock.m3.ui.components.AppTonalButton
+import com.epdclock.m3.ui.components.ExpressiveHeroBadge
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.SectionCard
 import com.epdclock.m3.ui.components.StatusPill
@@ -108,7 +114,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val connection by viewModel.connectionState.collectAsStateWithLifecycle()
@@ -142,7 +148,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     item {
       ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.elevatedCardColors(
           containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
@@ -158,6 +164,10 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            ExpressiveHeroBadge(
+              icon = Icons.Rounded.AccessTime,
+              active = ready,
+            )
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = hmStatus?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "--:--",
@@ -344,10 +354,11 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           title = "Giờ thế giới (Mặt 9)",
           subtitle = "Tự chọn bất kỳ thành phố hoặc nhập tay múi giờ & nhãn đồng hồ.",
           icon = Icons.Rounded.Public,
+          badgeShape = MaterialShapes.Cookie7Sided.toShape(),
         ) {
           Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surface,
           ) {
             Row(
@@ -601,6 +612,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WorldTimezonePickerDialog(
   initialOffsetMin: Int,
@@ -654,7 +666,7 @@ private fun WorldTimezonePickerDialog(
         .padding(horizontal = 16.dp)
         .imePadding()
         .heightIn(max = 660.dp),
-      shape = RoundedCornerShape(24.dp),
+      shape = MaterialTheme.shapes.large,
       color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
       Column(
@@ -736,7 +748,7 @@ private fun WorldTimezonePickerDialog(
               horizontalArrangement = Arrangement.Center,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              CircularProgressIndicator(modifier = Modifier.size(28.dp))
+              LoadingIndicator(modifier = Modifier.size(32.dp))
               Spacer(Modifier.width(12.dp))
               Text("Đang tải dữ liệu múi giờ…", style = MaterialTheme.typography.bodyMedium)
             }
@@ -879,7 +891,7 @@ private fun WorldTimezonePickerDialog(
 
         Surface(
           modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(12.dp),
+          shape = MaterialTheme.shapes.small,
           color = MaterialTheme.colorScheme.surface,
         ) {
           Row(
@@ -955,7 +967,7 @@ private fun WorldTimezoneOptionRow(
   )
   Surface(
     onClick = onClick,
-    shape = RoundedCornerShape(14.dp),
+    shape = MaterialTheme.shapes.small,
     color = if (selected) {
       MaterialTheme.colorScheme.primaryContainer
     } else {
@@ -1019,11 +1031,15 @@ private fun FaceGridTile(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val corner by animateDpAsState(
+    targetValue = if (selected) 22.dp else 14.dp,
+    label = "faceTileShape",
+  )
   Surface(
     onClick = onClick,
     enabled = enabled,
     modifier = modifier.height(74.dp),
-    shape = RoundedCornerShape(14.dp),
+    shape = RoundedCornerShape(corner),
     color = if (selected) {
       MaterialTheme.colorScheme.primaryContainer
     } else {

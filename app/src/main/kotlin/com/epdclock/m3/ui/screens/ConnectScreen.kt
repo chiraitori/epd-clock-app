@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
@@ -34,19 +35,24 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +74,7 @@ import com.epdclock.m3.ui.ClockViewModel
 import com.epdclock.m3.ui.components.AppOutlinedButton
 import com.epdclock.m3.ui.components.AppPrimaryButton
 import com.epdclock.m3.ui.components.AppTonalButton
+import com.epdclock.m3.ui.components.ExpressiveHeroBadge
 import com.epdclock.m3.ui.components.InfoRow
 import com.epdclock.m3.ui.components.MetricTile
 import com.epdclock.m3.ui.components.SectionCard
@@ -79,6 +86,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val context = LocalContext.current
@@ -125,7 +133,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     item {
       ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.elevatedCardColors(
           containerColor = if (ready) {
             MaterialTheme.colorScheme.primaryContainer
@@ -145,6 +153,11 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            ExpressiveHeroBadge(
+              icon = if (ready) Icons.Rounded.BluetoothConnected else Icons.Rounded.Watch,
+              active = ready,
+              loading = scanning || connection == ConnectionState.CONNECTING || connection == ConnectionState.DISCOVERING,
+            )
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = if (ready) {
@@ -246,7 +259,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 modifier = Modifier
                   .fillMaxWidth()
                   .height(6.dp)
-                  .clip(RoundedCornerShape(3.dp)),
+                  .clip(CircleShape),
               )
             }
             if (savedClock != null) {
@@ -297,7 +310,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                LoadingIndicator(modifier = Modifier.size(22.dp))
                 Text(
                   text = "Đang thiết lập kênh BLE & tự đồng bộ giờ…",
                   style = MaterialTheme.typography.bodySmall,
@@ -344,7 +357,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     items(devices, key = { it.address }) { device ->
       OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
       ) {
         Row(
@@ -354,11 +367,20 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Bluetooth,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-          )
+          Surface(
+            shape = MaterialShapes.Cookie4Sided.toShape(),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.Bluetooth,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
           Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -388,6 +410,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           }
           FilledTonalButton(
             onClick = { viewModel.connect(device) },
+            shapes = ButtonDefaults.shapes(),
             enabled = !busy && connection != ConnectionState.CONNECTING,
             modifier = Modifier
               .defaultMinSize(minWidth = 1.dp, minHeight = 40.dp)
