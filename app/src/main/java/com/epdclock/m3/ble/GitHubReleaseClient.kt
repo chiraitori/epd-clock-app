@@ -1,6 +1,8 @@
 package com.epdclock.m3.ble
 
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,16 +27,24 @@ data class GitHubFirmwareRelease(
 object GitHubReleaseClient {
 
   const val DEFAULT_REPO = "chiraitori/epd-clock-fw"
+  const val APP_REPO = "chiraitori/epd-clock-app"
   private const val USER_AGENT = "EPD-Clock-M3-Android"
   private const val CONNECT_TIMEOUT_MS = 10_000
-  private const val READ_TIMEOUT_MS = 20_000
+  private const val READ_TIMEOUT_MS = 30_000
   private const val MAX_REDIRECTS = 5
 
   suspend fun fetchLatestRelease(repo: String = DEFAULT_REPO): GitHubFirmwareRelease =
     withContext(Dispatchers.IO) {
       val apiUrl = "https://api.github.com/repos/$repo/releases/latest"
-      val jsonText = httpGetText(apiUrl)
+      val jsonText = httpGetText(apiUrl, repo)
       parseLatestReleaseJson(jsonText)
+    }
+
+  suspend fun fetchLatestAppRelease(repo: String = APP_REPO): GitHubFirmwareRelease =
+    withContext(Dispatchers.IO) {
+      val apiUrl = "https://api.github.com/repos/$repo/releases/latest"
+      val jsonText = httpGetText(apiUrl, repo)
+      parseLatestAppReleaseJson(jsonText)
     }
 
   /** Pure-Kotlin parser for GitHub `/releases/latest` JSON (runs cleanly on both Android & local JVM tests). */
@@ -84,6 +94,114 @@ object GitHubReleaseClient {
     )
   }
 
+  /** Pure-Kotlin parser for Android app GitHub `/releases/latest` JSON selecting the `.apk` asset. */
+  @Suppress("UNCHECKED_CAST")
+  fun parseLatestAppReleaseJson(json: String): GitHubFirmwareRelease {
+    val root = MiniJson.parse(json) as? Map<String, Any?>
+      ?: throw IOException("Phản hồi GitHub Release không phải JSON hợp lệ")
+
+    val tag = (root["tag_name"] as? String)?.takeIf { it.isNotBlank() }
+      ?: throw IOException("GitHub Release không có tag_name")
+    val title = (root["name"] as? String)?.takeIf { it.isNotBlank() } ?: tag
+    val notes = (root["body"] as? String)?.trim().orEmpty()
+    val publishedAt = (root["published_at"] as? String)?.takeIf { it.isNotBlank() }
+    val htmlUrl = (root["html_url"] as? String)?.takeIf { it.isNotBlank() }
+    val assets = root["assets"] as? List<*>
+      ?: throw IOException("Release $tag chưa có file đính kèm nào")
+
+    var chosen: Map<String, Any?>? = null
+    for (entry in assets) {
+      val item = entry as? Map<String, Any?> ?: continue
+      val name = (item["name"] as? String)?.lowercase() ?: continue
+      val url = item["browser_download_url"] as? String ?: continue
+      if (url.isBlank()) continue
+      if (name.endsWith(".apk")) {
+        chosen = item
+        break
+      }
+    }
+    val apk = chosen ?: throw IOException("Release $tag không chứa file APK cài đặt")
+
+    return GitHubFirmwareRelease(
+      tagName = tag,
+      title = title,
+      notes = notes,
+      publishedAt = publishedAt,
+      assetName = (apk["name"] as? String).orEmpty(),
+      downloadUrl = (apk["browser_download_url"] as? String).orEmpty(),
+      assetSize = (apk["size"] as? Number)?.toLong() ?: 0L,
+      htmlUrl = htmlUrl,
+    )
+  }
+
+  /** Returns true when [remoteTag] (e.g. `v1.0.9`) is strictly newer than [currentVersion] (e.g. `1.0.8`). */
+  fun isNewerVersion(remoteTag: String, currentVersion: String): Boolean {
+    val remote = parseSemverParts(remoteTag)
+    val current = parseSemverParts(currentVersion)
+    if (remote.isEmpty() || current.isEmpty()) {
+      val r = remoteTag.trim().removePrefix("v").removePrefix("V")
+      val c = currentVersion.trim().removePrefix("v").removePrefix("V")
+      return r.isNotBlank() && r != c
+    }
+    val len = maxOf(remote.size, current.size)
+    for (i in 0 until len) {
+      val r = remote.getOrElse(i) { 0 }
+      val c = current.getOrElse(i) { 0 }
+      if (r != c) return r > c
+    }
+    return false
+  }
+
+  private fun parseSemverParts(raw: String): List<Int> {
+    val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('-').substringBefore('+')
+    if (cleaned.isBlank()) return emptyList()
+    val parts = cleaned.split('.')
+    val parsed = parts.mapNotNull { it.toIntOrNull() }
+    return if (parsed.size == parts.size) parsed else emptyList()
+  }
+
+  suspend fun downloadAssetToFile(
+    url: String,
+    destFile: File,
+    onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> },
+  ): File = withContext(Dispatchers.IO) {
+    destFile.parentFile?.mkdirs()
+    val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
+    val conn = openFollowedConnection(url, accept = "application/octet-stream")
+    try {
+      val code = conn.responseCode
+      if (code !in 200..299) {
+        throw IOException("Tải file thất bại (HTTP $code)")
+      }
+      val total = conn.contentLengthLong.coerceAtLeast(0L)
+      val buf = ByteArray(16_384)
+      var readTotal = 0L
+      conn.inputStream.use { input ->
+        FileOutputStream(tmpFile).use { output ->
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            output.write(buf, 0, n)
+            readTotal += n
+            onProgress(readTotal, total)
+          }
+          output.flush()
+        }
+      }
+      if (destFile.exists()) destFile.delete()
+      if (!tmpFile.renameTo(destFile)) {
+        tmpFile.copyTo(destFile, overwrite = true)
+        tmpFile.delete()
+      }
+      destFile
+    } catch (e: Throwable) {
+      runCatching { tmpFile.delete() }
+      throw e
+    } finally {
+      conn.disconnect()
+    }
+  }
+
   suspend fun downloadAsset(
     url: String,
     onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> },
@@ -113,12 +231,12 @@ object GitHubReleaseClient {
     }
   }
 
-  private fun httpGetText(url: String): String {
+  private fun httpGetText(url: String, repoLabel: String): String {
     val conn = openFollowedConnection(url, accept = "application/vnd.github+json")
     try {
       val code = conn.responseCode
       if (code == 404) {
-        throw IOException("Chưa có bản Release nào trên GitHub ($DEFAULT_REPO)")
+        throw IOException("Chưa có bản Release nào trên GitHub ($repoLabel)")
       }
       if (code !in 200..299) {
         throw IOException("Không kiểm tra được GitHub Release (HTTP $code)")

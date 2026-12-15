@@ -2,6 +2,8 @@ package com.epdclock.m3.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -10,6 +12,8 @@ import android.graphics.ImageDecoder
 import android.graphics.Movie
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.epdclock.m3.ble.BatteryStatus
@@ -44,6 +48,7 @@ import com.epdclock.m3.protocol.ImageProcessor
 import com.epdclock.m3.protocol.ResolvedWorldTimezone
 import com.epdclock.m3.protocol.VideoDecoder
 import com.epdclock.m3.protocol.WorldTimezoneCatalog
+import java.io.File
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -280,6 +285,38 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   private val _releaseError = MutableStateFlow<String?>(null)
   val releaseError: StateFlow<String?> = _releaseError.asStateFlow()
 
+  val currentAppVersion: String = runCatching {
+    val pm = application.packageManager
+    val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      pm.getPackageInfo(application.packageName, PackageManager.PackageInfoFlags.of(0))
+    } else {
+      @Suppress("DEPRECATION")
+      pm.getPackageInfo(application.packageName, 0)
+    }
+    pkgInfo.versionName?.takeIf { it.isNotBlank() } ?: "1.0.0"
+  }.getOrDefault("1.0.0")
+
+  private val _latestAppRelease = MutableStateFlow<GitHubFirmwareRelease?>(null)
+  val latestAppRelease: StateFlow<GitHubFirmwareRelease?> = _latestAppRelease.asStateFlow()
+
+  private val _hasAppUpdate = MutableStateFlow(false)
+  val hasAppUpdate: StateFlow<Boolean> = _hasAppUpdate.asStateFlow()
+
+  private val _checkingAppRelease = MutableStateFlow(false)
+  val checkingAppRelease: StateFlow<Boolean> = _checkingAppRelease.asStateFlow()
+
+  private val _downloadingAppRelease = MutableStateFlow(false)
+  val downloadingAppRelease: StateFlow<Boolean> = _downloadingAppRelease.asStateFlow()
+
+  private val _appDownloadProgress = MutableStateFlow<Float?>(null)
+  val appDownloadProgress: StateFlow<Float?> = _appDownloadProgress.asStateFlow()
+
+  private val _appReleaseError = MutableStateFlow<String?>(null)
+  val appReleaseError: StateFlow<String?> = _appReleaseError.asStateFlow()
+
+  private val _downloadedApkFile = MutableStateFlow<File?>(null)
+  val downloadedApkFile: StateFlow<File?> = _downloadedApkFile.asStateFlow()
+
   private val _animRunning = MutableStateFlow(false)
   val animRunning: StateFlow<Boolean> = _animRunning.asStateFlow()
 
@@ -299,6 +336,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   private val autoSyncedAddresses = mutableSetOf<String>()
 
   init {
+    checkGitHubAppRelease(silent = true)
     viewModelScope.launch {
       ble.logEvents.collect { event ->
         _logs.update { current -> (current + event).takeLast(MAX_LOG_LINES) }
@@ -1334,6 +1372,103 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
       } finally {
         _downloadingRelease.value = false
       }
+    }
+  }
+
+  fun checkGitHubAppRelease(silent: Boolean = false) {
+    if (_checkingAppRelease.value) return
+    viewModelScope.launch {
+      _checkingAppRelease.value = true
+      if (!silent) _appReleaseError.value = null
+      try {
+        val rel = GitHubReleaseClient.fetchLatestAppRelease()
+        _latestAppRelease.value = rel
+        val newer = GitHubReleaseClient.isNewerVersion(rel.tagName, currentAppVersion)
+        _hasAppUpdate.value = newer
+        if (!silent) {
+          _statusMessage.value = if (newer) {
+            "Có bản cập nhật app ${rel.tagName} trên GitHub"
+          } else {
+            "Ứng dụng đang ở bản mới nhất (v$currentAppVersion)"
+          }
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        if (!silent) {
+          _appReleaseError.value = error.message ?: "Không kiểm tra được bản cập nhật ứng dụng"
+        }
+      } finally {
+        _checkingAppRelease.value = false
+      }
+    }
+  }
+
+  fun downloadAndInstallAppUpdate() {
+    val rel = _latestAppRelease.value
+    if (rel == null) {
+      checkGitHubAppRelease(silent = false)
+      return
+    }
+    if (_downloadingAppRelease.value) return
+    viewModelScope.launch {
+      _downloadingAppRelease.value = true
+      _appDownloadProgress.value = 0f
+      _appReleaseError.value = null
+      try {
+        val app = getApplication<Application>()
+        val safeName = rel.assetName.substringAfterLast('/').ifBlank { "epd-clock-m3-${rel.tagName}.apk" }
+        val destFile = File(File(app.cacheDir, "updates"), safeName)
+        val expectedSize = rel.assetSize.coerceAtLeast(0L)
+        val downloaded = GitHubReleaseClient.downloadAssetToFile(rel.downloadUrl, destFile) { read, total ->
+          val denom = if (total > 0L) total else expectedSize
+          _appDownloadProgress.value = if (denom > 0L) (read.toFloat() / denom.toFloat()).coerceIn(0f, 1f) else null
+        }
+        _downloadedApkFile.value = downloaded
+        _appDownloadProgress.value = 1f
+        installDownloadedApk()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        val msg = error.message ?: "Tải file APK thất bại"
+        _appReleaseError.value = msg
+        _statusMessage.value = msg
+      } finally {
+        _downloadingAppRelease.value = false
+      }
+    }
+  }
+
+  fun installDownloadedApk() {
+    val apkFile = _downloadedApkFile.value
+    if (apkFile == null || !apkFile.exists()) {
+      downloadAndInstallAppUpdate()
+      return
+    }
+    val app = getApplication<Application>()
+    if (!app.packageManager.canRequestPackageInstalls()) {
+      runCatching {
+        val intent = Intent(
+          Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+          Uri.parse("package:${app.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        app.startActivity(intent)
+      }
+      _statusMessage.value = "Bật 'Cho phép từ nguồn này' rồi quay lại bấm Cài đặt ngay."
+      return
+    }
+    runCatching {
+      val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", apkFile)
+      val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      app.startActivity(installIntent)
+    }.onFailure { err ->
+      val msg = err.message ?: "Không mở được trình cài đặt APK"
+      _appReleaseError.value = msg
+      _statusMessage.value = msg
     }
   }
 

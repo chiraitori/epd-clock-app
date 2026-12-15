@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -68,7 +70,7 @@ private enum class AppTab(
   CLOCK("Đồng hồ", "Mặt đồng hồ", Icons.Rounded.Watch),
   IMAGE("Ảnh & GIF", "Ảnh & Video", Icons.Rounded.PhotoLibrary),
   PLANNER("Sự kiện", "Sự kiện & Ghi chú", Icons.Rounded.EventNote),
-  OTA("Cập nhật", "Firmware OTA", Icons.Rounded.SystemUpdateAlt),
+  OTA("Cập nhật", "Cập nhật", Icons.Rounded.SystemUpdateAlt),
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -79,6 +81,7 @@ fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
   val deviceInfo by viewModel.deviceInfo.collectAsStateWithLifecycle()
   val battery by viewModel.battery.collectAsStateWithLifecycle()
   val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+  val hasAppUpdate by viewModel.hasAppUpdate.collectAsStateWithLifecycle()
 
   var selectedTab by rememberSaveable { mutableIntStateOf(0) }
   val snackbarHostState = remember { SnackbarHostState() }
@@ -213,7 +216,15 @@ fun EPDClockApp(viewModel: ClockViewModel = viewModel()) {
           NavigationBarItem(
             selected = selectedTab == index,
             onClick = { selectedTab = index },
-            icon = { Icon(tab.icon, contentDescription = null) },
+            icon = {
+              if (tab == AppTab.OTA && hasAppUpdate) {
+                BadgedBox(badge = { Badge() }) {
+                  Icon(tab.icon, contentDescription = null)
+                }
+              } else {
+                Icon(tab.icon, contentDescription = null)
+              }
+            },
             label = {
               Text(
                 text = tab.navLabel,

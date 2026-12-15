@@ -19,8 +19,10 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.AlertDialog
@@ -86,6 +88,13 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val checkingRelease by viewModel.checkingRelease.collectAsStateWithLifecycle()
   val downloadingRelease by viewModel.downloadingRelease.collectAsStateWithLifecycle()
   val releaseError by viewModel.releaseError.collectAsStateWithLifecycle()
+  val latestAppRelease by viewModel.latestAppRelease.collectAsStateWithLifecycle()
+  val hasAppUpdate by viewModel.hasAppUpdate.collectAsStateWithLifecycle()
+  val checkingAppRelease by viewModel.checkingAppRelease.collectAsStateWithLifecycle()
+  val downloadingAppRelease by viewModel.downloadingAppRelease.collectAsStateWithLifecycle()
+  val appDownloadProgress by viewModel.appDownloadProgress.collectAsStateWithLifecycle()
+  val appReleaseError by viewModel.appReleaseError.collectAsStateWithLifecycle()
+  val downloadedApkFile by viewModel.downloadedApkFile.collectAsStateWithLifecycle()
   val busy by viewModel.busy.collectAsStateWithLifecycle()
   val info by viewModel.deviceInfo.collectAsStateWithLifecycle()
 
@@ -122,10 +131,128 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    // 1. GitHub Releases OTA Card (Primary!)
+    // 0. Android App Self-Update from GitHub Releases
+    item {
+      val downloadedMatchesLatest = downloadedApkFile != null &&
+        downloadedApkFile?.exists() == true &&
+        latestAppRelease != null &&
+        downloadedApkFile?.name == latestAppRelease?.assetName?.substringAfterLast('/')
+      SectionCard(
+        title = "Cập nhật ứng dụng (GitHub)",
+        subtitle = "Bản hiện tại: v${viewModel.currentAppVersion} · github.com/${GitHubReleaseClient.APP_REPO}",
+        icon = Icons.Rounded.PhoneAndroid,
+        badgeShape = MaterialShapes.Cookie6Sided.toShape(),
+        trailing = {
+          latestAppRelease?.let { rel ->
+            StatusPill(
+              text = if (hasAppUpdate) "Mới: ${rel.tagName}" else "Đã mới nhất",
+              containerColor = if (hasAppUpdate) {
+                MaterialTheme.colorScheme.tertiaryContainer
+              } else {
+                MaterialTheme.colorScheme.secondaryContainer
+              },
+              contentColor = if (hasAppUpdate) {
+                MaterialTheme.colorScheme.onTertiaryContainer
+              } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              },
+            )
+          }
+        },
+      ) {
+        latestAppRelease?.let { rel ->
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surface,
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = rel.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
+              InfoRow("File cài đặt", rel.assetName, mono = true)
+              if (rel.assetSize > 0) {
+                InfoRow("Dung lượng", formatBytes(rel.assetSize))
+              }
+              if (rel.notes.isNotBlank()) {
+                HorizontalDivider()
+                Text(
+                  text = rel.notes.take(240),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+        if (downloadingAppRelease) {
+          val pct = appDownloadProgress
+          if (pct != null) {
+            val animPct by animateFloatAsState(targetValue = pct, label = "appApkPct")
+            LinearProgressIndicator(
+              progress = { animPct },
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+            )
+            Text(
+              text = "Đang tải APK… ${(pct * 100f).roundToInt()}%",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
+            LinearProgressIndicator(
+              modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+            )
+          }
+        }
+        appReleaseError?.let {
+          Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          AppTonalButton(
+            text = when {
+              checkingAppRelease -> "Đang tìm…"
+              latestAppRelease != null -> "Kiểm tra"
+              else -> "Kiểm tra bản mới"
+            },
+            onClick = { viewModel.checkGitHubAppRelease(silent = false) },
+            enabled = !checkingAppRelease && !downloadingAppRelease,
+            icon = Icons.Rounded.CloudSync,
+            loading = checkingAppRelease,
+            modifier = Modifier.weight(1f),
+          )
+          if (latestAppRelease != null && (hasAppUpdate || downloadedMatchesLatest)) {
+            AppPrimaryButton(
+              text = when {
+                downloadingAppRelease -> "Đang tải…"
+                downloadedMatchesLatest -> "Cài đặt ngay"
+                else -> "Tải & cài APK"
+              },
+              onClick = {
+                if (downloadedMatchesLatest) viewModel.installDownloadedApk()
+                else viewModel.downloadAndInstallAppUpdate()
+              },
+              enabled = !downloadingAppRelease,
+              icon = if (downloadedMatchesLatest) Icons.Rounded.InstallMobile else Icons.Rounded.CloudDownload,
+              loading = downloadingAppRelease,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+
+    // 1. GitHub Releases Firmware OTA Card
     item {
       SectionCard(
-        title = "Cập nhật từ GitHub Release",
+        title = "Cập nhật Firmware đồng hồ (GitHub)",
         subtitle = "Nguồn: github.com/${GitHubReleaseClient.DEFAULT_REPO}",
         icon = Icons.Rounded.CloudSync,
         badgeShape = MaterialShapes.SoftBurst.toShape(),

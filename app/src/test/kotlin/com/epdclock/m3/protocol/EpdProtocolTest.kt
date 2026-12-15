@@ -713,6 +713,34 @@ class EpdProtocolTest {
     assertEquals(0x54, packet.u(2))
   }
 
+  @Test
+  fun githubReleaseClient_parsesAppApkAssetAndComparesSemver() {
+    val sampleJson = """
+      {
+        "tag_name": "v1.0.9",
+        "name": "EPD Clock M3 v1.0.9",
+        "body": "App self-update support",
+        "published_at": "2026-12-15T10:00:00Z",
+        "html_url": "https://github.com/chiraitori/epd-clock-app/releases/tag/v1.0.9",
+        "assets": [
+          {"name": "SHA256SUMS.txt", "size": 90, "browser_download_url": "https://example.com/SHA256SUMS.txt"},
+          {"name": "epd-clock-m3-v1.0.9.apk", "size": 20666622, "browser_download_url": "https://example.com/epd-clock-m3-v1.0.9.apk"}
+        ]
+      }
+    """.trimIndent()
+    val rel = com.epdclock.m3.ble.GitHubReleaseClient.parseLatestAppReleaseJson(sampleJson)
+    assertEquals("v1.0.9", rel.tagName)
+    assertEquals("epd-clock-m3-v1.0.9.apk", rel.assetName)
+    assertEquals(20666622L, rel.assetSize)
+    assertEquals("https://example.com/epd-clock-m3-v1.0.9.apk", rel.downloadUrl)
+
+    assertTrue(com.epdclock.m3.ble.GitHubReleaseClient.isNewerVersion("v1.0.9", "1.0.8"))
+    assertTrue(com.epdclock.m3.ble.GitHubReleaseClient.isNewerVersion("v1.0.10", "1.0.9"))
+    assertTrue(com.epdclock.m3.ble.GitHubReleaseClient.isNewerVersion("v1.1.0", "1.0.99"))
+    assertFalse(com.epdclock.m3.ble.GitHubReleaseClient.isNewerVersion("v1.0.8", "1.0.8"))
+    assertFalse(com.epdclock.m3.ble.GitHubReleaseClient.isNewerVersion("v1.0.7", "1.0.8"))
+  }
+
   private fun epdHmClockStatus(calMinute: Int): HmClockStatus = HmClockStatus(
     year = 2026,
     month = 2,
