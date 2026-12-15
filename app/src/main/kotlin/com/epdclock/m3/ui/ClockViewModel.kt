@@ -629,6 +629,19 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun factoryResetHmClock() {
+    launchAction {
+      val resetStatus = ble.factoryResetHmClock()
+      _hmClockStatus.value = resetStatus
+      _hmClockFace.value = HmClockFace.CLOCK
+      _hmClock24h.value = true
+      _sleepSchedule.value = SleepSchedule.DISABLED
+      _hmEventTitle.value = ""
+      _hmNoteDraft.value = ""
+      _statusMessage.value = "Đã reset trắng đồng hồ về màn hình Setup"
+    }
+  }
+
   fun calibrateHmClock() {
     launchAction {
       val delta = ble.calibrateHmClock()

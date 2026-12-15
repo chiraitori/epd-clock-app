@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
@@ -51,6 +52,8 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -136,6 +139,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   var editingStart by remember { mutableStateOf(false) }
   var editingEnd by remember { mutableStateOf(false) }
   var pickingWorldTz by remember { mutableStateOf(false) }
+  var confirmingFactoryReset by remember { mutableStateOf(false) }
 
   LazyColumn(
     modifier = modifier
@@ -562,6 +566,37 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         }
       }
     }
+
+    if (isHmClock) {
+      // 7. Factory Reset back to Setup Screen
+      item {
+        SectionCard(
+          title = "Khôi phục mặc định",
+          subtitle = "Xóa giờ, ảnh, sự kiện và cấu hình trong flash rồi chớp toàn màn hình về Setup.",
+          icon = Icons.Rounded.RestartAlt,
+          badgeShape = MaterialShapes.SoftBurst.toShape(),
+        ) {
+          Button(
+            onClick = { confirmingFactoryReset = true },
+            enabled = ready,
+            shapes = ButtonDefaults.shapes(),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .defaultMinSize(minWidth = 1.dp, minHeight = 44.dp)
+              .height(44.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+          ) {
+            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Reset trắng đồng hồ", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
+    }
   }
 
   if (editingStart) {
@@ -607,6 +642,35 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       onConfirm = { offsetMin, label, displayName, chosenOption ->
         pickingWorldTz = false
         viewModel.setHmClockWorldTimezone(offsetMin, label, displayName, chosenOption)
+      },
+    )
+  }
+  if (confirmingFactoryReset) {
+    AlertDialog(
+      onDismissRequest = { confirmingFactoryReset = false },
+      title = { Text("Reset trắng đồng hồ?") },
+      text = {
+        Text("Toàn bộ giờ đã đồng bộ, ảnh tùy chỉnh, lịch ngủ, sự kiện, ghi chú và cấu hình lưu trên flash sẽ bị xóa. Đồng hồ sẽ full-refresh về màn Setup ban đầu.")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            confirmingFactoryReset = false
+            viewModel.factoryResetHmClock()
+          },
+          shapes = ButtonDefaults.shapes(),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+        ) {
+          Text("Reset đồng hồ")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmingFactoryReset = false }) {
+          Text("Hủy")
+        }
       },
     )
   }

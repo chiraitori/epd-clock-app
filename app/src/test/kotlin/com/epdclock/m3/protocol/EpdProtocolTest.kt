@@ -704,6 +704,15 @@ class EpdProtocolTest {
     )
   }
 
+  @Test
+  fun hmClockFactoryReset_containsMagicGuard() {
+    val packet = EpdProtocol.hmClockFactoryReset()
+    assertEquals(3, packet.size)
+    assertEquals(0x8F, packet.u(0))
+    assertEquals(0x52, packet.u(1))
+    assertEquals(0x54, packet.u(2))
+  }
+
   private fun epdHmClockStatus(calMinute: Int): HmClockStatus = HmClockStatus(
     year = 2026,
     month = 2,

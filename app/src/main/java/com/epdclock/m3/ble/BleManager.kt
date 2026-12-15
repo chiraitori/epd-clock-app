@@ -844,6 +844,16 @@ class BleManager(context: Context) {
     delay(400)
   }
 
+  /** `0x8F` — factory reset: erases NV flash + custom image and full-refreshes Setup screen. */
+  suspend fun factoryResetHmClock(): HmClockStatus? {
+    ensureProtocol(ProtocolType.HMCLOCK)
+    hmClockWrite(EpdProtocol.hmClockFactoryReset())
+    delay(500)
+    hmClockSleepCache = SleepSchedule.DISABLED
+    _deviceInfo.update { it?.copy(displayMode = HmClockFace.CLOCK.index) }
+    return runCatching { readHmClockStatus() }.getOrNull()
+  }
+
   /**
    * `0x92` drift calibration, mirroring the reference web client: read the clock
    * until its minute ticks, then compare minute/second against the phone. The

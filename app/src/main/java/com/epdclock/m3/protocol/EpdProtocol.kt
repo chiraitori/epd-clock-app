@@ -97,6 +97,7 @@ object EpdProtocol {
 
   // ---------------------------------------------------------- HMCLOCK opcodes
 
+  const val HMCLOCK_CMD_FACTORY_RESET = 0x8F
   const val HMCLOCK_CMD_TOGGLE_FORMAT = 0x90
   const val HMCLOCK_CMD_SET_TIME = 0x91
   const val HMCLOCK_CMD_CALIBRATE = 0x92
@@ -608,6 +609,10 @@ object EpdProtocol {
       lunar.day.coerceIn(1, 30).toByte(),
     )
   }
+
+  /** `0x8F` — factory reset with `'R','T'` guard: erases flash NV/image & redraws Setup. */
+  fun hmClockFactoryReset(): ByteArray =
+    byteArrayOf(HMCLOCK_CMD_FACTORY_RESET.toByte(), 0x52, 0x54)
 
   /** `0x90` — flips the clock face between 24-hour and 12-hour display. */
   fun hmClockToggleFormat(): ByteArray = byteArrayOf(HMCLOCK_CMD_TOGGLE_FORMAT.toByte())
