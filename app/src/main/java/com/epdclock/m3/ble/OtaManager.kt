@@ -874,6 +874,7 @@ class OtaManager(context: Context) {
       withTimeoutOrNull(MTU_TIMEOUT_MS) { negotiated.await() }?.let { mtu = it }
     }
     mtuSignal = null
+    runCatching { newGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
     return newGatt
   }
 
@@ -1014,6 +1015,10 @@ class OtaManager(context: Context) {
 
     val settings = ScanSettings.Builder()
       .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+      .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+      .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+      .setNumOfMatches(ScanSettings.MATCH_NUM_ONE_ADVERTISEMENT)
+      .setReportDelay(0L)
       .build()
 
     scanner.startScan(null, settings, callback)

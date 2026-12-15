@@ -74,6 +74,14 @@ data class CountdownUiState(
   val running: Boolean = false,
 )
 
+/** Last successfully connected clock persisted for one-tap direct reconnect. */
+data class SavedClockInfo(
+  val address: String,
+  val name: String?,
+) {
+  val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: address
+}
+
 /**
  * Application-scoped state holder for the whole Material 3 UI.
  *
@@ -111,6 +119,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _busy = MutableStateFlow(false)
   val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+  private val _savedClock = MutableStateFlow(loadSavedClock())
+  val savedClock: StateFlow<SavedClockInfo?> = _savedClock.asStateFlow()
 
   private val _statusMessage = MutableStateFlow<String?>(null)
   val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -282,6 +293,8 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   val animDither: StateFlow<Boolean> = _animDither.asStateFlow()
 
   private var animJob: Job? = null
+  private var scanJob: Job? = null
+  private var connectJob: Job? = null
   private var otaUri: Uri? = null
   private val autoSyncedAddresses = mutableSetOf<String>()
 
@@ -294,6 +307,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       ble.deviceInfo.collect { info ->
         if (info == null) return@collect
+        if (info.protocol != ProtocolType.UNKNOWN) {
+          saveLastClock(info.address, info.name)
+        }
         info.panel?.let { _panelSize.value = it }
         info.weekStart?.let { _weekStart.value = it }
         _displayMode.value = info.displayMode
@@ -341,7 +357,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun scan() {
-    viewModelScope.launch {
+    ble.stopScan()
+    scanJob?.cancel()
+    scanJob = viewModelScope.launch {
       _scanning.value = true
       try {
         ble.scan(durationMs = 12_000, clocksOnly = _clocksOnly.value)
@@ -355,13 +373,55 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun stopScan() {
+    ble.stopScan()
+  }
+
+  fun forgetSavedClock() {
+    prefs.edit()
+      .remove(KEY_LAST_CLOCK_ADDR)
+      .remove(KEY_LAST_CLOCK_NAME)
+      .apply()
+    _savedClock.value = null
+  }
+
+  private fun loadSavedClock(): SavedClockInfo? {
+    val address = prefs.getString(KEY_LAST_CLOCK_ADDR, null)?.takeIf { it.isNotBlank() } ?: return null
+    val name = prefs.getString(KEY_LAST_CLOCK_NAME, null)?.takeIf { it.isNotBlank() }
+    return SavedClockInfo(address, name)
+  }
+
+  private fun saveLastClock(address: String, name: String?) {
+    val cleanName = name?.takeIf { it.isNotBlank() } ?: _savedClock.value?.takeIf { it.address == address }?.name
+    prefs.edit()
+      .putString(KEY_LAST_CLOCK_ADDR, address)
+      .apply {
+        if (cleanName != null) putString(KEY_LAST_CLOCK_NAME, cleanName)
+        else remove(KEY_LAST_CLOCK_NAME)
+      }
+      .apply()
+    _savedClock.value = SavedClockInfo(address, cleanName)
+  }
+
+  private suspend fun finishConnect(address: String, knownName: String?, timeoutMs: Long? = null) {
+    if (timeoutMs != null) {
+      ble.connect(address, timeoutMs = timeoutMs)
+    } else {
+      ble.connect(address)
+    }
+    saveLastClock(address, ble.deviceInfo.value?.name ?: knownName)
+    ble.refreshBattery()
+    syncClockStateFromDevice()
+  }
+
   fun connect(device: BleDeviceInfo) {
-    viewModelScope.launch {
+    ble.stopScan()
+    scanJob?.cancel()
+    connectJob?.cancel()
+    connectJob = viewModelScope.launch {
       _busy.value = true
       try {
-        ble.connect(device.address)
-        ble.refreshBattery()
-        syncClockStateFromDevice()
+        finishConnect(device.address, device.name)
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
@@ -377,25 +437,46 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     connect(known ?: BleDeviceInfo(address, null, 0))
   }
 
-  /** Scans briefly, then connects to the strongest clock found. */
+  /**
+   * Two-stage quick connect:
+   * 1. Tries direct GATT reconnect to the last known clock (skips BLE scan completely).
+   * 2. Falls back to an early-stopping aggressive BLE scan if unseen or out of range.
+   */
   fun quickConnect() {
-    viewModelScope.launch {
-      _scanning.value = true
+    ble.stopScan()
+    scanJob?.cancel()
+    connectJob?.cancel()
+    connectJob = viewModelScope.launch {
       _busy.value = true
       try {
-        val results = ble.scan(durationMs = 6_000, clocksOnly = true)
+        val saved = _savedClock.value
+        if (saved != null) {
+          _statusMessage.value = "Đang nối nhanh tới ${saved.displayName}…"
+          val directResult = runCatching {
+            finishConnect(saved.address, saved.name, timeoutMs = QUICK_DIRECT_TIMEOUT_MS)
+          }
+          directResult.onFailure { if (it is CancellationException) throw it }
+          if (directResult.isSuccess) return@launch
+        }
+
+        _scanning.value = true
+        _statusMessage.value = "Đang tìm đồng hồ gần bạn…"
+        val results = ble.scan(
+          durationMs = QUICK_SCAN_TIMEOUT_MS,
+          clocksOnly = true,
+          earlyMatchGraceMs = QUICK_SCAN_GRACE_MS,
+        )
+        _scanning.value = false
         val best = results.firstOrNull()
         if (best == null) {
-          _statusMessage.value = "No EPD clock found nearby"
+          _statusMessage.value = "Không tìm thấy đồng hồ gần bạn. Hãy thử Quét BLE."
         } else {
-          ble.connect(best.address)
-          ble.refreshBattery()
-          syncClockStateFromDevice()
+          finishConnect(best.address, best.name)
         }
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
-        _statusMessage.value = error.message ?: "Quick connect failed"
+        _statusMessage.value = error.message ?: "Kết nối nhanh thất bại"
       } finally {
         _scanning.value = false
         _busy.value = false
@@ -1467,6 +1548,11 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   private companion object {
     const val MAX_LOG_LINES = 300
     const val PREFS_NAME = "epd_clock_prefs"
+    const val KEY_LAST_CLOCK_ADDR = "last_clock_address"
+    const val KEY_LAST_CLOCK_NAME = "last_clock_name"
+    const val QUICK_DIRECT_TIMEOUT_MS = 4_500L
+    const val QUICK_SCAN_TIMEOUT_MS = 8_000L
+    const val QUICK_SCAN_GRACE_MS = 450L
     const val KEY_WORLD_OFFSET = "world_tz_offset_min"
     const val KEY_WORLD_LABEL = "world_tz_label"
     const val KEY_WORLD_DISPLAY = "world_tz_display_name"

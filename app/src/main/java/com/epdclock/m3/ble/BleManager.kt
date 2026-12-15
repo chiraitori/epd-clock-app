@@ -33,9 +33,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -120,6 +122,8 @@ class BleManager(context: Context) {
 
   @Volatile private var protocolType: ProtocolType = ProtocolType.UNKNOWN
 
+  @Volatile private var activeScanStop: CompletableDeferred<Unit>? = null
+
   private val writeMutex = Mutex()
   private val vnSequence = AtomicInteger(0)
 
@@ -149,48 +153,100 @@ class BleManager(context: Context) {
 
   // ------------------------------------------------------------------ scan
 
+  /** Stops an active scan early, returning true if a scan was running. */
+  fun stopScan(): Boolean {
+    val signal = activeScanStop ?: return false
+    return signal.complete(Unit)
+  }
+
   /**
-   * Scans for [durationMs] and returns devices sorted by signal strength.
-   * Results are also published through [scanResults] while the scan runs.
+   * Scans for up to [durationMs] and returns devices sorted by signal strength.
+   * When [earlyMatchGraceMs] is set, returns shortly after the first clock is
+   * discovered so quick-connect doesn't wait the entire scan window.
    */
   @SuppressLint("MissingPermission")
-  suspend fun scan(durationMs: Long = 12_000, clocksOnly: Boolean = false): List<BleDeviceInfo> {
+  suspend fun scan(
+    durationMs: Long = 12_000,
+    clocksOnly: Boolean = false,
+    earlyMatchGraceMs: Long? = null,
+  ): List<BleDeviceInfo> {
     requireScanPermission()
+    stopScan()
     val adapter = bluetoothAdapter() ?: throw BleException("This device has no Bluetooth adapter")
     if (!adapter.isEnabled) throw BleException("Bluetooth is turned off")
     val scanner = adapter.bluetoothLeScanner ?: throw BleException("Bluetooth LE scanner unavailable")
 
     val found = Collections.synchronizedMap(LinkedHashMap<String, BleDeviceInfo>())
+    val stopSignal = CompletableDeferred<Unit>()
+    val firstClockMatch = CompletableDeferred<Unit>()
+    activeScanStop = stopSignal
+    _lastError.value = null
     _scanResults.value = emptyList()
     _connectionState.value = ConnectionState.SCANNING
 
     val callback = object : ScanCallback() {
       override fun onScanResult(callbackType: Int, result: ScanResult) {
         val device = result.device ?: return
-        val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull()
-        val hint = protocolFromName(name)
+        val prev = found[device.address]
+        val record = result.scanRecord
+        val advertisedName = record?.deviceName?.takeIf { it.isNotBlank() }
+          ?: runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() }
+          ?: prev?.name
+        val serviceUuids = record?.serviceUuids?.map { it.uuid }.orEmpty()
+        var hint = EpdProtocol.identifyAdvertisedClock(advertisedName, serviceUuids)
+        if (hint == ProtocolType.UNKNOWN && prev != null && prev.protocolHint != ProtocolType.UNKNOWN) {
+          hint = prev.protocolHint
+        }
         if (clocksOnly && hint == ProtocolType.UNKNOWN) return
-        found[device.address] = BleDeviceInfo(device.address, name, result.rssi, hint)
+        found[device.address] = BleDeviceInfo(device.address, advertisedName, result.rssi, hint)
         _scanResults.value = found.values.sortedByDescending { it.rssi }
+        if (earlyMatchGraceMs != null && hint != ProtocolType.UNKNOWN) {
+          firstClockMatch.complete(Unit)
+        }
       }
 
       override fun onScanFailed(errorCode: Int) {
         fail("Bluetooth scan failed (code $errorCode)")
         _connectionState.value = ConnectionState.DISCONNECTED
+        stopSignal.complete(Unit)
       }
     }
 
     val settings = ScanSettings.Builder()
       .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+      .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+      .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+      .setNumOfMatches(ScanSettings.MATCH_NUM_ONE_ADVERTISEMENT)
+      .setReportDelay(0L)
       .build()
 
     log(LogDirection.INFO, "Scanning for ${durationMs / 1000}s")
     try {
       scanner.startScan(null, settings, callback)
-      delay(durationMs)
+      coroutineScope {
+        val timeoutJob = launch { delay(durationMs) }
+        val stopJob = launch { stopSignal.await() }
+        val earlyJob = if (earlyMatchGraceMs != null) {
+          launch {
+            firstClockMatch.await()
+            delay(earlyMatchGraceMs)
+          }
+        } else {
+          null
+        }
+        select<Unit> {
+          timeoutJob.onJoin { }
+          stopJob.onJoin { }
+          earlyJob?.onJoin { }
+        }
+        timeoutJob.cancel()
+        stopJob.cancel()
+        earlyJob?.cancel()
+      }
     } catch (error: SecurityException) {
       throw BleException("Bluetooth scan permission denied", error)
     } finally {
+      if (activeScanStop === stopSignal) activeScanStop = null
       runCatching { scanner.stopScan(callback) }
       if (_connectionState.value == ConnectionState.SCANNING) {
         _connectionState.value = ConnectionState.DISCONNECTED
@@ -201,18 +257,12 @@ class BleManager(context: Context) {
     return results
   }
 
-  private fun protocolFromName(name: String?): ProtocolType = when {
-    name == null -> ProtocolType.UNKNOWN
-    name.startsWith(EpdProtocol.NRF52_NAME_PREFIX, ignoreCase = true) -> ProtocolType.NRF52
-    name.startsWith(EpdProtocol.DA14585_NAME_PREFIX, ignoreCase = true) -> ProtocolType.DA14585
-    else -> ProtocolType.UNKNOWN
-  }
-
   // --------------------------------------------------------------- connect
 
   @SuppressLint("MissingPermission")
-  suspend fun connect(address: String) {
+  suspend fun connect(address: String, timeoutMs: Long = CONNECT_TIMEOUT_MS) {
     requireConnectPermission()
+    if (stopScan()) delay(120)
     closeGatt()
     val adapter = bluetoothAdapter() ?: throw BleException("This device has no Bluetooth adapter")
     if (!adapter.isEnabled) throw BleException("Bluetooth is turned off")
@@ -232,7 +282,7 @@ class BleManager(context: Context) {
       ?: throw BleException("Could not open a GATT connection to $address")
     gatt = newGatt
 
-    val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { signal.await() }
+    val connected = withTimeoutOrNull(timeoutMs) { signal.await() }
     if (connected == null) {
       closeGatt()
       _connectionState.value = ConnectionState.FAILED
@@ -1283,6 +1333,22 @@ class BleManager(context: Context) {
   // --------------------------------------------------------------- images
 
   /**
+   * Requests low-latency BLE connection interval for bulk image or animation bursts
+   * and restores balanced power-saving cadence afterward.
+   */
+  @SuppressLint("MissingPermission")
+  private suspend fun <T> withHighSpeedLink(block: suspend () -> T): T {
+    runCatching { gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+    return try {
+      block()
+    } finally {
+      withContext(NonCancellable) {
+        runCatching { gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED) }
+      }
+    }
+  }
+
+  /**
    * Uploads packed planes. nRF52 streams the black plane, then the optional
    * red plane and finishes with REFRESH; DA14585 sends 16-byte RXTX blocks.
    */
@@ -1292,11 +1358,13 @@ class BleManager(context: Context) {
     stopClock: Boolean = panel.nrf52ColumnMajor,
     onProgress: ((Int) -> Unit)? = null,
   ) {
-    when (protocolType) {
-      ProtocolType.NRF52 -> uploadNrf52Image(planes, panel, stopClock, onProgress)
-      ProtocolType.DA14585 -> uploadDa14585Image(planes, panel, onProgress)
-      ProtocolType.HMCLOCK -> uploadHmClockImage(planes, panel, onProgress)
-      ProtocolType.UNKNOWN -> throw BleException("Not connected")
+    withHighSpeedLink {
+      when (protocolType) {
+        ProtocolType.NRF52 -> uploadNrf52Image(planes, panel, stopClock, onProgress)
+        ProtocolType.DA14585 -> uploadDa14585Image(planes, panel, onProgress)
+        ProtocolType.HMCLOCK -> uploadHmClockImage(planes, panel, onProgress)
+        ProtocolType.UNKNOWN -> throw BleException("Not connected")
+      }
     }
   }
 
@@ -1398,6 +1466,7 @@ class BleManager(context: Context) {
     delay(750)
 
     try {
+      withHighSpeedLink {
       val cached = ArrayList<ByteArray>()
       var cacheOverflow = false
       var frameCounter = 0
@@ -1436,7 +1505,7 @@ class BleManager(context: Context) {
         pending = frames.receiveCatching().getOrNull()
       }
 
-      if (!loop || cacheOverflow || cached.isEmpty()) return
+      if (!loop || cacheOverflow || cached.isEmpty()) return@withHighSpeedLink
 
       val finalTotal = cached.size
       while (true) {
@@ -1457,6 +1526,7 @@ class BleManager(context: Context) {
           )
           frameCounter++
         }
+      }
       }
     } finally {
       withContext(NonCancellable) {

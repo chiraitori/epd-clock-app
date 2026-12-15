@@ -676,6 +676,34 @@ class EpdProtocolTest {
     assertEquals(1, shift)
   }
 
+  @Test
+  fun identifyAdvertisedClock_matchesByNameOrServiceUuids() {
+    assertEquals(
+      com.epdclock.m3.ble.ProtocolType.DA14585,
+      EpdProtocol.identifyAdvertisedClock("DLG-CLOCK-4785c0"),
+    )
+    assertEquals(
+      com.epdclock.m3.ble.ProtocolType.HMCLOCK,
+      EpdProtocol.identifyAdvertisedClock("DLG-CLOCK-4785c0", listOf(EpdProtocol.HMCLOCK_SERVICE)),
+    )
+    assertEquals(
+      com.epdclock.m3.ble.ProtocolType.HMCLOCK,
+      EpdProtocol.identifyAdvertisedClock(null, listOf(EpdProtocol.HMCLOCK_SERVICE)),
+    )
+    assertEquals(
+      com.epdclock.m3.ble.ProtocolType.NRF52,
+      EpdProtocol.identifyAdvertisedClock(null, listOf(EpdProtocol.NRF52_SERVICE)),
+    )
+    assertEquals(
+      com.epdclock.m3.ble.ProtocolType.NRF52,
+      EpdProtocol.identifyAdvertisedClock("NRF_EPD_9988"),
+    )
+    assertEquals(
+      com.epdclock.m3.ble.ProtocolType.UNKNOWN,
+      EpdProtocol.identifyAdvertisedClock("MI Smart Band 8", emptyList()),
+    )
+  }
+
   private fun epdHmClockStatus(calMinute: Int): HmClockStatus = HmClockStatus(
     year = 2026,
     month = 2,

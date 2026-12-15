@@ -11,6 +11,7 @@ import com.epdclock.m3.ble.LedEffect
 import com.epdclock.m3.ble.LedPattern
 import com.epdclock.m3.ble.LedStatus
 import com.epdclock.m3.ble.PanelSize
+import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.ble.SleepSchedule
 import com.epdclock.m3.ble.TodoConfig
 import com.epdclock.m3.ble.TodoRow
@@ -1210,6 +1211,24 @@ object EpdProtocol {
   /** Mode byte for a date-mark face, matching the panel profile. */
   fun dateMarksDisplayMode(panel: PanelSize?): Int =
     if (panel == PanelSize.P296x128) 12 else 11
+
+  /**
+   * Identifies a clock family from either its advertised local name or advertised
+   * GATT service UUIDs so OEMs/phones that cache or omit scan names still match.
+   */
+  fun identifyAdvertisedClock(
+    name: String?,
+    serviceUuids: Collection<UUID> = emptyList(),
+  ): ProtocolType = when {
+    serviceUuids.contains(NRF52_SERVICE) -> ProtocolType.NRF52
+    serviceUuids.contains(HMCLOCK_SERVICE) -> ProtocolType.HMCLOCK
+    serviceUuids.contains(DA14585_RXTX_SERVICE) ||
+      serviceUuids.contains(DA14585_LEGACY_EPD_SERVICE) -> ProtocolType.DA14585
+    name == null -> ProtocolType.UNKNOWN
+    name.startsWith(NRF52_NAME_PREFIX, ignoreCase = true) -> ProtocolType.NRF52
+    name.startsWith(DA14585_NAME_PREFIX, ignoreCase = true) -> ProtocolType.DA14585
+    else -> ProtocolType.UNKNOWN
+  }
 
   // -------------------------------------------------------------- utilities
 

@@ -89,6 +89,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val deviceInfo by viewModel.deviceInfo.collectAsStateWithLifecycle()
   val hmStatus by viewModel.hmClockStatus.collectAsStateWithLifecycle()
   val battery by viewModel.battery.collectAsStateWithLifecycle()
+  val savedClock by viewModel.savedClock.collectAsStateWithLifecycle()
   val logs by viewModel.logs.collectAsStateWithLifecycle()
   val busy by viewModel.busy.collectAsStateWithLifecycle()
 
@@ -248,6 +249,30 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                   .clip(RoundedCornerShape(3.dp)),
               )
             }
+            if (savedClock != null) {
+              val saved = savedClock!!
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "Đã nhớ: ${saved.displayName}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                  onClick = viewModel::forgetSavedClock,
+                  enabled = !busy,
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                  Text("Quên", maxLines = 1, softWrap = false)
+                }
+              }
+            }
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -255,14 +280,14 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               AppPrimaryButton(
                 text = "Kết nối nhanh",
                 onClick = ::startQuickConnect,
-                enabled = !scanning && !busy,
+                enabled = !busy,
                 icon = Icons.Rounded.BluetoothConnected,
                 modifier = Modifier.weight(1f),
               )
               AppTonalButton(
-                text = if (scanning) "Đang quét…" else "Quét BLE",
-                onClick = ::startScan,
-                enabled = !scanning && !busy,
+                text = if (scanning) "Dừng quét" else "Quét BLE",
+                onClick = { if (scanning) viewModel.stopScan() else startScan() },
+                enabled = !busy && connection != ConnectionState.CONNECTING,
                 icon = Icons.Rounded.Search,
                 modifier = Modifier.weight(1f),
               )
@@ -308,7 +333,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       ) {
         if (devices.isEmpty()) {
           Text(
-            text = "Hỗ trợ đồng hồ DLG-CLOCK (DA14585) và EPD-nRF52.",
+            text = "Hỗ trợ DLG-CLOCK (DA14585) và EPD-nRF52. Nếu chưa thấy thiết bị, hãy tắt lọc 'Chỉ đồng hồ' để kiểm tra.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
