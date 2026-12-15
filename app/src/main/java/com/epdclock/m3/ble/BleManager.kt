@@ -25,6 +25,7 @@ import com.epdclock.m3.protocol.ImageProcessor
 import com.epdclock.m3.protocol.LunarCalendar
 import java.time.ZonedDateTime
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -126,6 +127,7 @@ class BleManager(context: Context) {
 
   private val writeMutex = Mutex()
   private val vnSequence = AtomicInteger(0)
+  private val scannedHmClockBuilds = ConcurrentHashMap<String, Int>()
 
   private class ReplyWaiter(
     val matcher: (ByteArray) -> Boolean,
@@ -197,8 +199,22 @@ class BleManager(context: Context) {
         if (hint == ProtocolType.UNKNOWN && prev != null && prev.protocolHint != ProtocolType.UNKNOWN) {
           hint = prev.protocolHint
         }
+        val mfgData = record?.manufacturerSpecificData
+        val mfgKeys = if (mfgData != null && mfgData.size() > 0) {
+          List(mfgData.size()) { i -> mfgData.keyAt(i) }
+        } else {
+          emptyList()
+        }
+        val scannedBuild = if (hint == ProtocolType.HMCLOCK) {
+          EpdProtocol.extractHmClockScanBuild(mfgKeys) ?: prev?.firmwareBuild
+        } else {
+          prev?.firmwareBuild
+        }
+        if (scannedBuild != null) {
+          scannedHmClockBuilds[device.address] = scannedBuild
+        }
         if (clocksOnly && hint == ProtocolType.UNKNOWN) return
-        found[device.address] = BleDeviceInfo(device.address, advertisedName, result.rssi, hint)
+        found[device.address] = BleDeviceInfo(device.address, advertisedName, result.rssi, hint, scannedBuild)
         _scanResults.value = found.values.sortedByDescending { it.rssi }
         if (earlyMatchGraceMs != null && hint != ProtocolType.UNKNOWN) {
           firstClockMatch.complete(Unit)
@@ -345,6 +361,11 @@ class BleManager(context: Context) {
       address = address,
       name = name,
       protocol = protocol,
+      firmwareVersion = if (protocol == ProtocolType.HMCLOCK) {
+        scannedHmClockBuilds[address] ?: _deviceInfo.value?.firmwareVersion
+      } else {
+        _deviceInfo.value?.firmwareVersion
+      },
       mtu = _deviceInfo.value?.mtu ?: 23,
       panel = if (protocol == ProtocolType.HMCLOCK) PanelSize.P250x128 else _deviceInfo.value?.panel,
     )
@@ -745,13 +766,19 @@ class BleManager(context: Context) {
         EpdProtocol.parseHmClockStatus(value)?.let { status ->
           val detectedPanel = PanelSize.fromDimensions(status.uiWidth, status.uiHeight)
           val faceIndex = status.clockFace?.takeIf { HmClockFace.from(it) != null }
+          val gattBuild = status.firmwareBuild?.takeIf { it > 0 }
+          if (gattBuild != null) {
+            gatt?.device?.address?.let { scannedHmClockBuilds[it] = gattBuild }
+          }
           val panelChanged = detectedPanel != null && _deviceInfo.value?.panel != detectedPanel
           val faceChanged = faceIndex != null && _deviceInfo.value?.displayMode != faceIndex
-          if (panelChanged || faceChanged) {
+          val versionChanged = gattBuild != null && _deviceInfo.value?.firmwareVersion != gattBuild
+          if (panelChanged || faceChanged || versionChanged) {
             _deviceInfo.update {
               it?.copy(
                 panel = detectedPanel ?: it.panel,
                 displayMode = faceIndex ?: it.displayMode,
+                firmwareVersion = gattBuild ?: it.firmwareVersion,
               )
             }
           }

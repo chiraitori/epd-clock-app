@@ -87,6 +87,16 @@ data class SavedClockInfo(
   val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: address
 }
 
+/** Version comparison between the connected clock firmware and a target release/package. */
+enum class FirmwareRelation { UNKNOWN, UP_TO_DATE, UPDATE_AVAILABLE, DOWNGRADE }
+
+/** Pending confirmation when user tries to re-flash the exact same version or downgrade. */
+data class PendingOtaConfirmation(
+  val relation: FirmwareRelation,
+  val clockVersionLabel: String,
+  val packageVersionLabel: String,
+)
+
 /**
  * Application-scoped state holder for the whole Material 3 UI.
  *
@@ -317,6 +327,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   private val _downloadedApkFile = MutableStateFlow<File?>(null)
   val downloadedApkFile: StateFlow<File?> = _downloadedApkFile.asStateFlow()
 
+  private val _pendingOtaConfirmation = MutableStateFlow<PendingOtaConfirmation?>(null)
+  val pendingOtaConfirmation: StateFlow<PendingOtaConfirmation?> = _pendingOtaConfirmation.asStateFlow()
+
   private val _animRunning = MutableStateFlow(false)
   val animRunning: StateFlow<Boolean> = _animRunning.asStateFlow()
 
@@ -337,6 +350,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   init {
     checkGitHubAppRelease(silent = true)
+    checkGitHubRelease(silent = true)
     viewModelScope.launch {
       ble.logEvents.collect { event ->
         _logs.update { current -> (current + event).takeLast(MAX_LOG_LINES) }
@@ -1326,29 +1340,56 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun checkGitHubRelease() {
+  fun checkGitHubRelease(silent: Boolean = false) {
     if (_checkingRelease.value) return
     viewModelScope.launch {
       _checkingRelease.value = true
-      _releaseError.value = null
+      if (!silent) _releaseError.value = null
       try {
         val rel = GitHubReleaseClient.fetchLatestRelease()
         _latestRelease.value = rel
-        _statusMessage.value = "Tìm thấy bản ${rel.tagName} trên GitHub"
+        if (!silent) {
+          val relBuild = rel.buildCode
+          val relation = compareClockBuild(relBuild)
+          val clockLabel = EpdProtocol.formatHmClockBuild(_firmwareVersion.value)
+          _statusMessage.value = when (relation) {
+            FirmwareRelation.UP_TO_DATE ->
+              "Đồng hồ đã ở bản mới nhất (${clockLabel ?: rel.tagName})"
+            FirmwareRelation.DOWNGRADE ->
+              "Đồng hồ (${clockLabel ?: ""}) đang mới hơn bản phát hành ${rel.tagName}"
+            FirmwareRelation.UPDATE_AVAILABLE ->
+              "Có firmware mới ${rel.tagName} (đồng hồ đang chạy ${clockLabel ?: "bản cũ"})"
+            FirmwareRelation.UNKNOWN -> "Tìm thấy bản ${rel.tagName} trên GitHub"
+          }
+        }
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
-        _releaseError.value = error.message ?: "Không kiểm tra được GitHub Release"
+        if (!silent) {
+          _releaseError.value = error.message ?: "Không kiểm tra được GitHub Release"
+        }
       } finally {
         _checkingRelease.value = false
       }
     }
   }
 
+  fun compareClockBuild(targetBuild: Int?): FirmwareRelation {
+    val info = ble.deviceInfo.value
+    if (info?.protocol == ProtocolType.NRF52) return FirmwareRelation.UNKNOWN
+    val current = _firmwareVersion.value?.takeIf { it > 0 } ?: return FirmwareRelation.UNKNOWN
+    val target = targetBuild?.takeIf { it > 0 } ?: return FirmwareRelation.UNKNOWN
+    return when {
+      target > current -> FirmwareRelation.UPDATE_AVAILABLE
+      target == current -> FirmwareRelation.UP_TO_DATE
+      else -> FirmwareRelation.DOWNGRADE
+    }
+  }
+
   fun downloadGitHubReleaseFirmware() {
     val rel = _latestRelease.value
     if (rel == null) {
-      checkGitHubRelease()
+      checkGitHubRelease(silent = false)
       return
     }
     if (_downloadingRelease.value) return
@@ -1360,7 +1401,12 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
       try {
         val bytes = GitHubReleaseClient.downloadAsset(rel.downloadUrl)
         _otaPackage.value = withContext(Dispatchers.IO) {
-          ota.parseHmClockReleaseBytes(bytes, rel.assetName, versionLabel = "GitHub ${rel.tagName}")
+          ota.parseHmClockReleaseBytes(
+            bytes = bytes,
+            sourceName = rel.assetName,
+            versionLabel = "GitHub ${rel.tagName}",
+            buildCodeHint = rel.buildCode,
+          )
         }
         _statusMessage.value = "Đã tải ${rel.assetName} (${rel.tagName}) — sẵn sàng nạp OTA"
       } catch (error: CancellationException) {
@@ -1472,7 +1518,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun flashFirmware() {
+  fun flashFirmware(force: Boolean = false) {
     val pkg = _otaPackage.value
     val address = ble.deviceInfo.value?.address
     if (pkg == null) {
@@ -1483,6 +1529,21 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
       _statusMessage.value = "Connect to the clock before updating"
       return
     }
+    if (!force && pkg.target == OtaTarget.HMCLOCK_OTA) {
+      val relation = compareClockBuild(pkg.buildCode)
+      if (relation == FirmwareRelation.UP_TO_DATE || relation == FirmwareRelation.DOWNGRADE) {
+        val clockVer = EpdProtocol.formatHmClockBuild(_firmwareVersion.value)
+          ?: "build #${_firmwareVersion.value}"
+        val pkgVer = pkg.version ?: EpdProtocol.formatHmClockBuild(pkg.buildCode) ?: (pkg.sourceName ?: "gói OTA")
+        _pendingOtaConfirmation.value = PendingOtaConfirmation(
+          relation = relation,
+          clockVersionLabel = clockVer,
+          packageVersionLabel = pkgVer,
+        )
+        return
+      }
+    }
+    _pendingOtaConfirmation.value = null
     viewModelScope.launch {
       try {
         if (pkg.target == OtaTarget.HMCLOCK_OTA) {
@@ -1499,6 +1560,15 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         _statusMessage.value = error.message ?: "Firmware update failed"
       }
     }
+  }
+
+  fun confirmPendingOtaFlash() {
+    _pendingOtaConfirmation.value = null
+    flashFirmware(force = true)
+  }
+
+  fun dismissPendingOtaFlash() {
+    _pendingOtaConfirmation.value = null
   }
 
   fun cancelFirmwareUpdate() {

@@ -61,7 +61,9 @@ import com.epdclock.m3.ble.LedStatus
 import com.epdclock.m3.ble.OtaPhase
 import com.epdclock.m3.ble.OtaTarget
 import com.epdclock.m3.ble.ProtocolType
+import com.epdclock.m3.protocol.EpdProtocol
 import com.epdclock.m3.ui.ClockViewModel
+import com.epdclock.m3.ui.FirmwareRelation
 import com.epdclock.m3.ui.components.AppOutlinedButton
 import com.epdclock.m3.ui.components.AppPrimaryButton
 import com.epdclock.m3.ui.components.AppTonalButton
@@ -97,9 +99,16 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val downloadedApkFile by viewModel.downloadedApkFile.collectAsStateWithLifecycle()
   val busy by viewModel.busy.collectAsStateWithLifecycle()
   val info by viewModel.deviceInfo.collectAsStateWithLifecycle()
+  val clockFirmwareVersion by viewModel.firmwareVersion.collectAsStateWithLifecycle()
+  val pendingOtaConfirmation by viewModel.pendingOtaConfirmation.collectAsStateWithLifecycle()
 
   val ready = connection == ConnectionState.READY
   val isNrf52 = info?.protocol == ProtocolType.NRF52
+  val clockBuildLabel = when {
+    !ready -> null
+    isNrf52 -> clockFirmwareVersion?.let { "v$it" }
+    else -> EpdProtocol.formatHmClockBuild(clockFirmwareVersion) ?: "Chưa rõ (nâng ≥ v1.2.5)"
+  }
 
   var masks by remember { mutableStateOf(setOf(2)) }
   var onTenths by remember { mutableStateOf(5f) }
@@ -251,18 +260,28 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
 
     // 1. GitHub Releases Firmware OTA Card
     item {
+      val remoteRelation = viewModel.compareClockBuild(latestRelease?.buildCode)
       SectionCard(
         title = "Cập nhật Firmware đồng hồ (GitHub)",
-        subtitle = "Nguồn: github.com/${GitHubReleaseClient.DEFAULT_REPO}",
+        subtitle = clockBuildLabel?.let { "Đang chạy: $it · ${GitHubReleaseClient.DEFAULT_REPO}" }
+          ?: "Nguồn: github.com/${GitHubReleaseClient.DEFAULT_REPO}",
         icon = Icons.Rounded.CloudSync,
         badgeShape = MaterialShapes.SoftBurst.toShape(),
         trailing = {
           latestRelease?.let { rel ->
-            StatusPill(
-              text = rel.tagName,
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+            val pillText = when {
+              ready && remoteRelation == FirmwareRelation.UP_TO_DATE -> "Đã mới nhất"
+              ready && remoteRelation == FirmwareRelation.UPDATE_AVAILABLE -> "Mới: ${rel.tagName}"
+              else -> rel.tagName
+            }
+            val (bg, fg) = when {
+              ready && remoteRelation == FirmwareRelation.UP_TO_DATE ->
+                MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+              ready && remoteRelation == FirmwareRelation.UPDATE_AVAILABLE ->
+                MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+              else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+            }
+            StatusPill(text = pillText, containerColor = bg, contentColor = fg)
           }
         },
       ) {
@@ -310,21 +329,32 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               latestRelease != null -> "Kiểm tra"
               else -> "Kiểm tra bản mới"
             },
-            onClick = viewModel::checkGitHubRelease,
+            onClick = { viewModel.checkGitHubRelease(silent = false) },
             enabled = !checkingRelease && !downloadingRelease && !otaProgress.phase.isActive,
             icon = Icons.Rounded.CloudSync,
             loading = checkingRelease,
             modifier = Modifier.weight(1f),
           )
           if (latestRelease != null) {
-            AppPrimaryButton(
-              text = if (downloadingRelease) "Đang tải…" else "Tải về máy",
-              onClick = viewModel::downloadGitHubReleaseFirmware,
-              enabled = !downloadingRelease && !otaProgress.phase.isActive,
-              icon = Icons.Rounded.CloudDownload,
-              loading = downloadingRelease,
-              modifier = Modifier.weight(1f),
-            )
+            val isSameRemote = ready && remoteRelation == FirmwareRelation.UP_TO_DATE
+            if (isSameRemote) {
+              AppOutlinedButton(
+                text = if (downloadingRelease) "Đang tải…" else "Tải lại",
+                onClick = viewModel::downloadGitHubReleaseFirmware,
+                enabled = !downloadingRelease && !otaProgress.phase.isActive,
+                icon = Icons.Rounded.CloudDownload,
+                modifier = Modifier.weight(1f),
+              )
+            } else {
+              AppPrimaryButton(
+                text = if (downloadingRelease) "Đang tải…" else "Tải về máy",
+                onClick = viewModel::downloadGitHubReleaseFirmware,
+                enabled = !downloadingRelease && !otaProgress.phase.isActive,
+                icon = Icons.Rounded.CloudDownload,
+                loading = downloadingRelease,
+                modifier = Modifier.weight(1f),
+              )
+            }
           }
         }
       }
@@ -387,6 +417,11 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
 
     // 3. Flash Firmware & Live Progress
     item {
+      val pkgRelation = if (ready && otaPackage?.target == OtaTarget.HMCLOCK_OTA) {
+        viewModel.compareClockBuild(otaPackage?.buildCode)
+      } else {
+        FirmwareRelation.UNKNOWN
+      }
       SectionCard(
         title = "Nạp firmware qua BLE (OTA)",
         subtitle = "Kênh 0xFF00 sẽ tự chuyển sang chế độ nạp và khởi động lại đồng hồ khi hoàn tất.",
@@ -404,10 +439,31 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               InfoRow("Gói đã nạp", pkg.sourceName ?: "firmware", mono = true)
-              InfoRow("Phiên bản", pkg.version ?: "—")
+              InfoRow("Phiên bản gói", pkg.version ?: "—")
+              if (clockBuildLabel != null) {
+                InfoRow("Đang chạy", clockBuildLabel)
+              }
               InfoRow("Giao thức OTA", pkg.target.name)
               InfoRow("Kích thước", formatBytes(pkg.firmwareSize))
             }
+          }
+          when (pkgRelation) {
+            FirmwareRelation.UP_TO_DATE -> Text(
+              text = "Đồng hồ đang chạy sẵn phiên bản này rồi — không cần nạp lại.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FirmwareRelation.DOWNGRADE -> Text(
+              text = "Cảnh báo: gói này cũ hơn phiên bản đang chạy trên đồng hồ.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+            FirmwareRelation.UPDATE_AVAILABLE -> Text(
+              text = "Có bản cập nhật mới hơn phiên bản trên đồng hồ.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.primary,
+            )
+            FirmwareRelation.UNKNOWN -> Unit
           }
         } ?: Text(
           text = "Chưa chọn gói firmware nào. Hãy tải từ GitHub Release hoặc chọn bản sẵn có ở trên.",
@@ -475,13 +531,24 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          AppPrimaryButton(
-            text = "Bắt đầu cập nhật",
-            onClick = viewModel::flashFirmware,
-            enabled = ready && otaPackage != null && !otaProgress.phase.isActive,
-            icon = Icons.Rounded.SystemUpdateAlt,
-            modifier = Modifier.weight(1f),
-          )
+          val flashEnabled = ready && otaPackage != null && !otaProgress.phase.isActive
+          if (pkgRelation == FirmwareRelation.UP_TO_DATE) {
+            AppOutlinedButton(
+              text = "Nạp lại (cùng bản)",
+              onClick = { viewModel.flashFirmware() },
+              enabled = flashEnabled,
+              icon = Icons.Rounded.SystemUpdateAlt,
+              modifier = Modifier.weight(1f),
+            )
+          } else {
+            AppPrimaryButton(
+              text = if (pkgRelation == FirmwareRelation.DOWNGRADE) "Vẫn nạp (hạ cấp)" else "Bắt đầu cập nhật",
+              onClick = { viewModel.flashFirmware() },
+              enabled = flashEnabled,
+              icon = Icons.Rounded.SystemUpdateAlt,
+              modifier = Modifier.weight(1f),
+            )
+          }
           if (otaProgress.phase.isActive) {
             AppOutlinedButton(
               text = "Hủy",
@@ -608,6 +675,38 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         alarmHour = hour
         alarmMinute = minute
         editingAlarmTime = false
+      },
+    )
+  }
+
+  pendingOtaConfirmation?.let { pending ->
+    val isDowngrade = pending.relation == FirmwareRelation.DOWNGRADE
+    AlertDialog(
+      onDismissRequest = viewModel::dismissPendingOtaFlash,
+      title = {
+        Text(if (isDowngrade) "Hạ cấp firmware đồng hồ?" else "Đồng hồ đã ở phiên bản này")
+      },
+      text = {
+        Text(
+          if (isDowngrade) {
+            "Đồng hồ đang chạy ${pending.clockVersionLabel}, mới hơn gói ${pending.packageVersionLabel}. Bạn vẫn muốn nạp bản cũ hơn không?"
+          } else {
+            "Đồng hồ đang chạy sẵn ${pending.clockVersionLabel} trùng với gói ${pending.packageVersionLabel}. Nạp đè lặp lại sẽ làm hao bộ nhớ Flash. Bạn vẫn muốn tiếp tục?"
+          },
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = viewModel::confirmPendingOtaFlash) {
+          Text(
+            text = if (isDowngrade) "Vẫn hạ cấp" else "Vẫn nạp đè",
+            color = if (isDowngrade) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+          )
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = viewModel::dismissPendingOtaFlash) {
+          Text("Hủy")
+        }
       },
     )
   }

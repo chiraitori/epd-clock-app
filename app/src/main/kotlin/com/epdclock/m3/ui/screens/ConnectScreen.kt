@@ -70,6 +70,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epdclock.m3.ble.BleLogEvent
 import com.epdclock.m3.ble.ConnectionState
 import com.epdclock.m3.ble.LogDirection
+import com.epdclock.m3.ble.ProtocolType
+import com.epdclock.m3.protocol.EpdProtocol
 import com.epdclock.m3.ui.ClockViewModel
 import com.epdclock.m3.ui.components.AppOutlinedButton
 import com.epdclock.m3.ui.components.AppPrimaryButton
@@ -177,7 +179,12 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               )
               Text(
                 text = if (ready) {
-                  deviceInfo?.address ?: "BLE GATT sẵn sàng"
+                  val fwText = if (deviceInfo?.protocol == ProtocolType.NRF52) {
+                    deviceInfo?.firmwareVersion?.let { " · v$it" }.orEmpty()
+                  } else {
+                    EpdProtocol.formatHmClockBuild(deviceInfo?.firmwareVersion)?.let { " · $it" }.orEmpty()
+                  }
+                  "${deviceInfo?.address ?: "BLE GATT sẵn sàng"}$fwText"
                 } else {
                   "Quét hoặc kết nối nhanh với đồng hồ DLG-CLOCK gần bạn"
                 },

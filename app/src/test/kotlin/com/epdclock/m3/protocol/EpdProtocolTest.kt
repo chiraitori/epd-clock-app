@@ -741,6 +741,36 @@ class EpdProtocolTest {
     assertFalse(com.epdclock.m3.ble.GitHubReleaseClient.isNewerVersion("v1.0.7", "1.0.8"))
   }
 
+  @Test
+  fun hmClockFirmwareVersion_parsesGattStatusScanAndImageHeader() {
+    // GATT 27-byte status with build #16 (0x0010) at bytes [25..26]
+    val status27 = byteArrayOf(
+      0xEA.toByte(), 0x07, // 2026
+      11, 15, 16, 40, 0, // Dec 15 16:40:00
+      10, 0, 0, 0, // calMinute = 10
+      0, 0, // fixup = 0
+      0xD4.toByte(), 0x00, 0x68, 0x00, 0x00, // 212x104
+      0, 28, 0, 0, 0, 0, 0, // face, temp, timer, tz2
+      0x10, 0x00, // firmwareBuild = 16
+    )
+    val parsed = EpdProtocol.parseHmClockStatus(status27)!!
+    assertEquals(16, parsed.firmwareBuild)
+    assertEquals("v1.2.5 (build #16)", EpdProtocol.formatHmClockBuild(parsed.firmwareBuild))
+
+    // Advertising scan manufacturer ID key
+    assertEquals(15, EpdProtocol.extractHmClockScanBuild(listOf(15)))
+    assertNull(EpdProtocol.extractHmClockScanBuild(listOf(0, 0xFFFF)))
+
+    // Wrapped hmclock.img header carrying 0xA50F0010 at bytes [28..31]
+    val img = EpdProtocol.buildHmClockImage(ByteArray(32) { 0x11 }, version = 16)
+    assertEquals(16, EpdProtocol.hmClockPackageBuild(img))
+    assertEquals(16, EpdProtocol.hmClockBuildForTag("v1.2.5"))
+    assertEquals(
+      16,
+      com.epdclock.m3.ble.GitHubReleaseClient.parseManifestBuildCode("""{"version":"v1.2.5","build_code":16}"""),
+    )
+  }
+
   private fun epdHmClockStatus(calMinute: Int): HmClockStatus = HmClockStatus(
     year = 2026,
     month = 2,

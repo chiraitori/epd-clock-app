@@ -111,17 +111,30 @@ class OtaManager(context: Context) {
     bytes: ByteArray,
     sourceName: String,
     versionLabel: String? = null,
+    buildCodeHint: Int? = null,
   ): OtaPackage {
     val pkg = parsePackage(bytes, sourceName, OtaTarget.HMCLOCK_OTA)
     val image = pkg.firmware
+    val resolvedBuild = pkg.buildCode
+      ?: buildCodeHint?.takeIf { it > 0 }
+      ?: EpdProtocol.hmClockPackageBuild(bytes)
+      ?: EpdProtocol.hmClockBuildForTag(versionLabel?.removePrefix("GitHub ")?.trim())
     val crcHex = if (image.size > EpdProtocol.HMCLOCK_OTA_HEADER) {
       val code = image.copyOfRange(EpdProtocol.HMCLOCK_OTA_HEADER, image.size)
       "%08X".format(EpdProtocol.crc32(code))
     } else {
       null
     }
+    val buildTag = EpdProtocol.formatHmClockBuild(resolvedBuild)
     val ver = when {
+      !versionLabel.isNullOrBlank() && buildTag != null && crcHex != null ->
+        if (versionLabel.contains(EpdProtocol.hmClockTagForBuild(resolvedBuild) ?: "\u0000")) {
+          "$versionLabel (build #$resolvedBuild · CRC $crcHex)"
+        } else {
+          "$versionLabel · $buildTag (CRC $crcHex)"
+        }
       !versionLabel.isNullOrBlank() && crcHex != null -> "$versionLabel (CRC $crcHex)"
+      buildTag != null && crcHex != null -> "$buildTag (CRC $crcHex)"
       !versionLabel.isNullOrBlank() -> versionLabel
       crcHex != null -> "CRC $crcHex"
       else -> pkg.version
@@ -131,6 +144,7 @@ class OtaManager(context: Context) {
       images = pkg.images,
       version = ver,
       sourceName = sourceName,
+      buildCode = resolvedBuild,
     )
   }
 
@@ -155,10 +169,13 @@ class OtaManager(context: Context) {
     }
     if (resolved == OtaTarget.HMCLOCK_OTA) {
       val image = prepareHmClockImage(data)
+      val detectedBuild = EpdProtocol.hmClockPackageBuild(data) ?: EpdProtocol.hmClockPackageBuild(image)
       return OtaPackage(
         target = resolved,
         images = listOf(OtaImage(name = name, firmware = image)),
+        version = EpdProtocol.formatHmClockBuild(detectedBuild),
         sourceName = name,
+        buildCode = detectedBuild,
       )
     }
     return OtaPackage(

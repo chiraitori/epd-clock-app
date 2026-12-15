@@ -1,5 +1,6 @@
 package com.epdclock.m3.ble
 
+import com.epdclock.m3.protocol.EpdProtocol
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -18,6 +19,8 @@ data class GitHubFirmwareRelease(
   val downloadUrl: String,
   val assetSize: Long,
   val htmlUrl: String?,
+  val buildCode: Int? = null,
+  val manifestUrl: String? = null,
 )
 
 /**
@@ -37,7 +40,11 @@ object GitHubReleaseClient {
     withContext(Dispatchers.IO) {
       val apiUrl = "https://api.github.com/repos/$repo/releases/latest"
       val jsonText = httpGetText(apiUrl, repo)
-      parseLatestReleaseJson(jsonText)
+      val base = parseLatestReleaseJson(jsonText)
+      val manifestBuild = base.manifestUrl?.let { url ->
+        runCatching { parseManifestBuildCode(httpGetText(url, repo)) }.getOrNull()
+      }
+      if (manifestBuild != null) base.copy(buildCode = manifestBuild) else base
     }
 
   suspend fun fetchLatestAppRelease(repo: String = APP_REPO): GitHubFirmwareRelease =
@@ -64,16 +71,19 @@ object GitHubReleaseClient {
 
     var preferred: Map<String, Any?>? = null
     var fallback: Map<String, Any?>? = null
+    var manifestUrl: String? = null
     for (entry in assets) {
       val item = entry as? Map<String, Any?> ?: continue
       val name = (item["name"] as? String)?.lowercase() ?: continue
       val url = item["browser_download_url"] as? String ?: continue
       if (url.isBlank()) continue
+      if (name == "firmware-manifest.json") {
+        manifestUrl = url
+        continue
+      }
       if (name == "hmclock.img") {
         preferred = item
-        break
-      }
-      if (preferred == null && name.endsWith(".img")) {
+      } else if (preferred == null && name.endsWith(".img")) {
         preferred = item
       } else if (fallback == null && name.endsWith(".bin")) {
         fallback = item
@@ -91,7 +101,22 @@ object GitHubReleaseClient {
       downloadUrl = (chosen["browser_download_url"] as? String).orEmpty(),
       assetSize = (chosen["size"] as? Number)?.toLong() ?: 0L,
       htmlUrl = htmlUrl,
+      buildCode = EpdProtocol.hmClockBuildForTag(tag),
+      manifestUrl = manifestUrl,
     )
+  }
+
+  /** Parses optional `build_code` or hex `epd_version` from `firmware-manifest.json`. */
+  @Suppress("UNCHECKED_CAST")
+  fun parseManifestBuildCode(manifestJson: String): Int? {
+    val obj = runCatching { MiniJson.parse(manifestJson) as? Map<String, Any?> }.getOrNull() ?: return null
+    (obj["build_code"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { return it }
+    val epdVer = (obj["epd_version"] as? String)?.trim()?.removePrefix("0x")?.removePrefix("0X")
+    if (!epdVer.isNullOrBlank()) {
+      epdVer.toLongOrNull(16)?.let { return (it and 0xFFFFL).toInt().takeIf { b -> b > 0 } }
+    }
+    val verTag = obj["version"] as? String
+    return EpdProtocol.hmClockBuildForTag(verTag)
   }
 
   /** Pure-Kotlin parser for Android app GitHub `/releases/latest` JSON selecting the `.apk` asset. */

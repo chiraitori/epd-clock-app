@@ -828,6 +828,7 @@ object EpdProtocol {
       timerRemainingMin = if (data.size >= 22) readU16le(data, 20) else null,
       timerState = if (data.size >= 23) (data[22].toInt() and 0xFF) else null,
       tz2OffsetMin = if (data.size >= 25) readI16le(data, 23) else null,
+      firmwareBuild = if (data.size >= 27) readU16le(data, 25).takeIf { it > 0 } else null,
     )
   }
 
@@ -870,6 +871,62 @@ object EpdProtocol {
     val at = hmClockVersionOffset(data)
     if (at < 0 || at + 10 > data.size) return null
     return readU16le(data, at + 8)
+  }
+
+  private val HMCLOCK_BUILD_TO_TAG = mapOf(
+    8 to "v1.0.0",
+    9 to "v1.1.0",
+    10 to "v1.2.0",
+    11 to "v1.2.1",
+    12 to "v1.2.2",
+    14 to "v1.2.3",
+    15 to "v1.2.4",
+    16 to "v1.2.5",
+  )
+
+  /** Maps a numeric low-16-bit `EPD_VERSION` build code to a known release tag, if any. */
+  fun hmClockTagForBuild(build: Int?): String? = build?.let { HMCLOCK_BUILD_TO_TAG[it] }
+
+  /** Maps a GitHub release tag (e.g. `v1.2.4`) back to its numeric build code, if known. */
+  fun hmClockBuildForTag(tag: String?): Int? {
+    val normalized = tag?.trim()?.lowercase()?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: return null
+    return HMCLOCK_BUILD_TO_TAG.entries.firstOrNull { (_, knownTag) ->
+      knownTag.removePrefix("v") == normalized
+    }?.key
+  }
+
+  /** Human-readable HMCLOCK firmware version label, e.g. `v1.2.5 (build #16)`. */
+  fun formatHmClockBuild(build: Int?): String? = when {
+    build == null || build <= 0 -> null
+    else -> {
+      val tag = hmClockTagForBuild(build)
+      if (tag != null) "$tag (build #$build)" else "build #$build"
+    }
+  }
+
+  /** Extracts the low 16-bit `EPD_VERSION` build code from BLE advertising manufacturer keys. */
+  fun extractHmClockScanBuild(manufacturerIds: List<Int>): Int? =
+    manufacturerIds.firstOrNull { it in 1..0xFFFE }
+
+  /**
+   * Resolves the 16-bit `EPD_VERSION` build code from either a wrapped `hmclock.img`
+   * header (`[12..27]` version tag or `[28..31]` `0xA50Fxxxx` word) or the embedded binary marker.
+   */
+  fun hmClockPackageBuild(data: ByteArray): Int? {
+    if (isHmClockImage(data)) {
+      val hdrVer = readU32le(data, 28)
+      if ((hdrVer ushr 16) == 0xA50FL) {
+        val low = (hdrVer and 0xFFFFL).toInt()
+        if (low > 0) return low
+      }
+      val payload = data.copyOfRange(HMCLOCK_OTA_HEADER, data.size)
+      hmClockFirmwareVersion(payload)?.takeIf { it > 0 }?.let { return it }
+      val verBytes = data.copyOfRange(12, 28)
+      val zeroIdx = verBytes.indexOf(0.toByte()).let { if (it >= 0) it else verBytes.size }
+      val tagStr = String(verBytes, 0, zeroIdx, Charsets.US_ASCII)
+      hmClockBuildForTag(tagStr)?.let { return it }
+    }
+    return hmClockFirmwareVersion(data)?.takeIf { it > 0 }
   }
 
   /**

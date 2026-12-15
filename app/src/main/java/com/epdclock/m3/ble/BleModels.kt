@@ -75,6 +75,7 @@ data class HmClockStatus(
   val timerRemainingMin: Int? = null,
   val timerState: Int? = null,
   val tz2OffsetMin: Int? = null,
+  val firmwareBuild: Int? = null,
 ) {
   val timeText: String
     get() = "%04d-%02d-%02d %02d:%02d:%02d".format(year, month, day, hour, minute, second)
@@ -170,6 +171,7 @@ data class BleDeviceInfo(
   val name: String?,
   val rssi: Int,
   val protocolHint: ProtocolType = ProtocolType.UNKNOWN,
+  val firmwareBuild: Int? = null,
 ) {
   val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: address
 }
@@ -484,6 +486,7 @@ class OtaPackage(
   val images: List<OtaImage>,
   val version: String? = null,
   val sourceName: String? = null,
+  val buildCode: Int? = null,
 ) {
   init {
     require(images.isNotEmpty()) { "An OTA package needs at least one image" }
