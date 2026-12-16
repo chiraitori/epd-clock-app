@@ -663,6 +663,62 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           }
         }
       }
+    } else {
+      item {
+        var rgbMode by remember { mutableStateOf(2) }
+        var rgbAutoOff by remember { mutableStateOf(15f) }
+        SectionCard(
+          title = "Đèn LED RGB (nRF52811)",
+          subtitle = "Tận dụng LED 3 màu trên board để báo hiệu, nháy hoặc tìm thẻ.",
+          icon = Icons.Rounded.Lightbulb,
+        ) {
+          ColorMaskRow(selected = masks) { option ->
+            masks = if (option in masks) {
+              if (masks.size == 1) masks else masks - option
+            } else {
+              masks + option
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(1 to "Tĩnh", 2 to "Nháy", 3 to "Police", 4 to "SOS").forEach { (m, label) ->
+              SelectablePillButton(
+                label = label,
+                selected = rgbMode == m,
+                onClick = { rgbMode = m },
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+          Text("Nhịp bật: ${onTenths.roundToInt()} × 0.1 s · Tự tắt: ${if (rgbAutoOff.roundToInt() == 0) "Không" else "${rgbAutoOff.roundToInt()}s"}",
+            style = MaterialTheme.typography.bodySmall)
+          Slider(value = onTenths, onValueChange = { onTenths = it }, valueRange = 1f..20f, steps = 18)
+          Slider(value = rgbAutoOff, onValueChange = { rgbAutoOff = it }, valueRange = 0f..60f, steps = 11)
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppPrimaryButton(
+              text = "Bật LED",
+              onClick = {
+                viewModel.setHmClockLed(
+                  mask = mask,
+                  mode = rgbMode,
+                  onTenths = onTenths.roundToInt(),
+                  offTenths = onTenths.roundToInt(),
+                  durationSec = rgbAutoOff.roundToInt(),
+                )
+              },
+              enabled = ready && !busy,
+              icon = Icons.Rounded.Lightbulb,
+              modifier = Modifier.weight(1f),
+            )
+            AppOutlinedButton(
+              text = "Tắt LED",
+              onClick = { viewModel.setHmClockLed(mask = 0, mode = 0) },
+              enabled = ready && !busy,
+              icon = Icons.Rounded.Stop,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
     }
   }
 

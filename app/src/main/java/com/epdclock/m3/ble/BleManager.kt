@@ -990,6 +990,19 @@ class BleManager(context: Context) {
     _deviceInfo.update { it?.copy(displayMode = HmClockFace.WORLD.index) }
   }
 
+  /** `0xA8` — controls RGB LED on nRF52811 tags (off/solid/blink/police/SOS). */
+  suspend fun setHmClockLed(
+    mask: Int,
+    mode: Int,
+    onTenths: Int = 3,
+    offTenths: Int = 3,
+    durationSec: Int = 0,
+  ) {
+    ensureProtocol(ProtocolType.HMCLOCK)
+    hmClockWrite(EpdProtocol.hmClockLed(mask, mode, onTenths, offTenths, durationSec))
+    delay(80)
+  }
+
   suspend fun setWeekStart(weekStart: WeekStart) {
     ensureProtocol(ProtocolType.NRF52)
     val reply = request(

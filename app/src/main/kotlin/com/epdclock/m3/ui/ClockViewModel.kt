@@ -778,6 +778,19 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun setHmClockLed(
+    mask: Int,
+    mode: Int,
+    onTenths: Int = 3,
+    offTenths: Int = 3,
+    durationSec: Int = 0,
+  ) {
+    launchAction {
+      ble.setHmClockLed(mask, mode, onTenths, offTenths, durationSec)
+      _statusMessage.value = if (mode == 0) "Đã tắt LED RGB" else "Đã bật LED RGB"
+    }
+  }
+
   fun selectWorldTimezoneDraft(
     offsetMinutes: Int,
     label: String,

@@ -124,6 +124,7 @@ object EpdProtocol {
   const val HMCLOCK_CMD_OTA_PAGE_HEAD = 0xA2
   const val HMCLOCK_CMD_OTA_PAGE_TAIL = 0xA3
   const val HMCLOCK_CMD_OTA_END = 0xA4
+  const val HMCLOCK_CMD_LED = 0xA8
 
   const val HMCLOCK_IMAGE_BLACK = 0x00
   const val HMCLOCK_IMAGE_RED = 0x01
@@ -983,6 +984,26 @@ object EpdProtocol {
     packet[0] = HMCLOCK_CMD_OTA_END.toByte()
     return packet
   }
+
+  /**
+   * `0xA8` — controls the RGB LED on nRF52811 tags:
+   * mask (bit0=R, bit1=G, bit2=B), mode (0=off, 1=solid, 2=blink, 3=police, 4=SOS),
+   * onTenths/offTenths (×100ms), durationSec (0=infinite, 1..255s auto-off).
+   */
+  fun hmClockLed(
+    mask: Int,
+    mode: Int,
+    onTenths: Int = 3,
+    offTenths: Int = 3,
+    durationSec: Int = 0,
+  ): ByteArray = byteArrayOf(
+    HMCLOCK_CMD_LED.toByte(),
+    (mask and 0x07).toByte(),
+    mode.coerceIn(0, 4).toByte(),
+    onTenths.coerceIn(1, 50).toByte(),
+    offTenths.coerceIn(0, 50).toByte(),
+    durationSec.coerceIn(0, 255).toByte(),
+  )
 
   // ----------------------------------------------------------- VN transport
 
