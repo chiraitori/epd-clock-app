@@ -33,6 +33,7 @@ import com.epdclock.m3.ble.LedAlarmSchedule
 import com.epdclock.m3.ble.LedEffect
 import com.epdclock.m3.ble.LedPattern
 import com.epdclock.m3.ble.LedStatus
+import com.epdclock.m3.ble.LiveDashboardClient
 import com.epdclock.m3.ble.OtaPackage
 import com.epdclock.m3.ble.OtaProgress
 import com.epdclock.m3.ble.OtaTarget
@@ -42,11 +43,14 @@ import com.epdclock.m3.ble.ProtocolType
 import com.epdclock.m3.ble.SleepSchedule
 import com.epdclock.m3.ble.TodoConfig
 import com.epdclock.m3.ble.TodoRow
+import com.epdclock.m3.ble.WeatherCity
 import com.epdclock.m3.ble.WeekStart
+import com.epdclock.m3.protocol.EinkCardRenderer
 import com.epdclock.m3.protocol.EpdProtocol
 import com.epdclock.m3.protocol.ImageProcessor
 import com.epdclock.m3.protocol.ResolvedWorldTimezone
 import com.epdclock.m3.protocol.VideoDecoder
+import com.epdclock.m3.protocol.VietQrBuilder
 import com.epdclock.m3.protocol.WorldTimezoneCatalog
 import java.io.File
 import java.time.Duration
@@ -329,6 +333,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   private val _pendingOtaConfirmation = MutableStateFlow<PendingOtaConfirmation?>(null)
   val pendingOtaConfirmation: StateFlow<PendingOtaConfirmation?> = _pendingOtaConfirmation.asStateFlow()
+
+  private val _dashboardBusy = MutableStateFlow(false)
+  val dashboardBusy: StateFlow<Boolean> = _dashboardBusy.asStateFlow()
 
   private val _animRunning = MutableStateFlow(false)
   val animRunning: StateFlow<Boolean> = _animRunning.asStateFlow()
@@ -1064,6 +1071,119 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
       } finally {
         _imageUploading.value = false
         _busy.value = false
+      }
+    }
+  }
+
+  fun applyGeneratedCard(bitmap: Bitmap, statusLabel: String, pushNow: Boolean = false) {
+    sourceBitmap = bitmap
+    _imageCrop.value = false
+    _imageRotation.value = 0
+    _imageZoom.value = 1f
+    _imagePanX.value = 0f
+    _imagePanY.value = 0f
+    _imageContrast.value = 1f
+    _imageDitherMode.value = ImageProcessor.DitherMode.THRESHOLD
+    _preview.value = bitmap
+    if (pushNow) {
+      if (ble.isConnected) {
+        uploadImage()
+      } else {
+        _statusMessage.value = "$statusLabel (chưa kết nối đồng hồ)"
+      }
+    } else {
+      _statusMessage.value = statusLabel
+    }
+  }
+
+  fun generateAndApplyQrCard(
+    isVietQr: Boolean,
+    bankBin: String,
+    bankName: String,
+    account: String,
+    amountVnd: Long?,
+    note: String,
+    linkOrText: String,
+    invert: Boolean,
+    pushNow: Boolean,
+  ) {
+    val panel = _panelSize.value
+    viewModelScope.launch {
+      try {
+        val (bmp, label) = withContext(Dispatchers.Default) {
+          if (isVietQr) {
+            val payload = VietQrBuilder.buildPayload(bankBin, account, amountVnd, note)
+            val lines = buildList {
+              add(bankName)
+              add("STK: ${account.trim()}")
+              if (amountVnd != null && amountVnd > 0L) {
+                add("${"%,d".format(java.util.Locale.US, amountVnd)}đ")
+              }
+              if (note.isNotBlank()) add(note.trim())
+            }
+            EinkCardRenderer.renderQrCard(panel, payload, "VIETQR", lines, invert) to "Đã tạo mã VietQR $bankName"
+          } else {
+            val clean = linkOrText.trim().ifEmpty { "https://github.com/chiraitori" }
+            EinkCardRenderer.renderQrCard(panel, clean, "MÃ QR", listOf(clean), invert) to "Đã tạo mã QR"
+          }
+        }
+        applyGeneratedCard(bmp, label, pushNow)
+      } catch (error: Exception) {
+        _statusMessage.value = error.message ?: "Không tạo được mã QR"
+      }
+    }
+  }
+
+  fun generateAndApplyTextCard(
+    title: String,
+    body: String,
+    centered: Boolean,
+    inverted: Boolean,
+    bordered: Boolean,
+    pushNow: Boolean,
+  ) {
+    val panel = _panelSize.value
+    viewModelScope.launch {
+      val bmp = withContext(Dispatchers.Default) {
+        EinkCardRenderer.renderTextCard(panel, title, body, centered, inverted, bordered)
+      }
+      applyGeneratedCard(bmp, "Đã tạo thẻ chữ E-Ink", pushNow)
+    }
+  }
+
+  fun fetchAndApplyDashboard(kind: Int, city: WeatherCity, pushNow: Boolean) {
+    if (_dashboardBusy.value) return
+    val panel = _panelSize.value
+    viewModelScope.launch {
+      _dashboardBusy.value = true
+      try {
+        val (bmp, label) = when (kind) {
+          0 -> {
+            val snap = LiveDashboardClient.fetchWeather(city)
+            withContext(Dispatchers.Default) {
+              EinkCardRenderer.renderWeatherDashboard(panel, snap)
+            } to "Đã cập nhật Thời tiết ${city.name}"
+          }
+          1 -> {
+            val tickers = LiveDashboardClient.fetchCrypto()
+            withContext(Dispatchers.Default) {
+              EinkCardRenderer.renderCryptoDashboard(panel, tickers)
+            } to "Đã cập nhật giá Crypto 24h"
+          }
+          else -> {
+            val matches = LiveDashboardClient.fetchFootball()
+            withContext(Dispatchers.Default) {
+              EinkCardRenderer.renderFootballDashboard(panel, matches)
+            } to "Đã cập nhật lịch & tỷ số bóng đá"
+          }
+        }
+        applyGeneratedCard(bmp, label, pushNow)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        _statusMessage.value = "Lỗi tải dữ liệu: ${error.message ?: "kiểm tra mạng"}"
+      } finally {
+        _dashboardBusy.value = false
       }
     }
   }

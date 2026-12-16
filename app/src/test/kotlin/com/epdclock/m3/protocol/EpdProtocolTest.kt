@@ -771,6 +771,25 @@ class EpdProtocolTest {
     )
   }
 
+  @Test
+  fun vietQrBuilder_producesValidEmvCoCrc16Payload() {
+    val payload = VietQrBuilder.buildPayload(
+      bankBin = "970436",
+      accountNumber = "0123456789",
+      amountVnd = 50_000L,
+      purpose = "Cafe",
+    )
+    assertTrue(payload.startsWith("000201010212"))
+    assertTrue(payload.contains("970436"))
+    assertTrue(payload.contains("0123456789"))
+    assertTrue(payload.contains("5303704"))
+    assertTrue(payload.contains("540550000"))
+    val dataPart = payload.dropLast(4)
+    val crcHex = payload.takeLast(4)
+    val expectedCrc = "%04X".format(VietQrBuilder.crc16CcittFalse(dataPart.toByteArray(Charsets.UTF_8)))
+    assertEquals(expectedCrc, crcHex)
+  }
+
   private fun epdHmClockStatus(calMinute: Int): HmClockStatus = HmClockStatus(
     year = 2026,
     month = 2,

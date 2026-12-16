@@ -11,8 +11,8 @@ android {
     applicationId = "com.epdclock.m3"
     minSdk = 26
     targetSdk = 37
-    versionCode = 10
-    versionName = "1.0.9"
+    versionCode = 11
+    versionName = "1.1.0"
   }
 
   buildTypes {
@@ -83,4 +83,7 @@ dependencies {
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // QR generation (pixel-exact 1-bit QR & VietQR)
+  implementation(libs.zxing.core)
 }

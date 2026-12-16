@@ -24,13 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.CurrencyBitcoin
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -38,6 +45,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -48,8 +56,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,9 +76,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.epdclock.m3.ble.ConnectionState
+import com.epdclock.m3.ble.LiveDashboardClient
 import com.epdclock.m3.ble.PanelSize
 import com.epdclock.m3.ble.ProtocolType
+import com.epdclock.m3.protocol.EinkCardRenderer
 import com.epdclock.m3.protocol.ImageProcessor
+import com.epdclock.m3.protocol.VietQrBuilder
 import com.epdclock.m3.ui.ClockViewModel
 import com.epdclock.m3.ui.components.AppOutlinedButton
 import com.epdclock.m3.ui.components.AppPrimaryButton
@@ -100,6 +113,26 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val imagePanY by viewModel.imagePanY.collectAsStateWithLifecycle()
   val imageContrast by viewModel.imageContrast.collectAsStateWithLifecycle()
   val imageDitherMode by viewModel.imageDitherMode.collectAsStateWithLifecycle()
+  val dashboardBusy by viewModel.dashboardBusy.collectAsStateWithLifecycle()
+
+  var subTab by rememberSaveable { mutableIntStateOf(0) } // 0: Ảnh/GIF, 1: QR/VietQR, 2: Thẻ chữ, 3: Live Dashboard
+  var qrIsBank by rememberSaveable { mutableStateOf(true) }
+  var qrBankIdx by rememberSaveable { mutableIntStateOf(0) }
+  var qrBankMenuOpen by remember { mutableStateOf(false) }
+  var qrAccount by rememberSaveable { mutableStateOf("") }
+  var qrAmount by rememberSaveable { mutableStateOf("") }
+  var qrNote by rememberSaveable { mutableStateOf("") }
+  var qrLink by rememberSaveable { mutableStateOf("https://github.com/chiraitori") }
+  var qrInvert by rememberSaveable { mutableStateOf(false) }
+
+  var cardTitle by rememberSaveable { mutableStateOf("GHI CHÚ") }
+  var cardBody by rememberSaveable { mutableStateOf(EinkCardRenderer.FUN_QUOTES.first()) }
+  var cardCentered by rememberSaveable { mutableStateOf(true) }
+  var cardInverted by rememberSaveable { mutableStateOf(false) }
+  var cardBordered by rememberSaveable { mutableStateOf(true) }
+
+  var dashCityIdx by rememberSaveable { mutableIntStateOf(0) }
+  var dashCityMenuOpen by remember { mutableStateOf(false) }
 
   val ready = connection == ConnectionState.READY
   val isHmClock = info == null || info?.protocol == ProtocolType.HMCLOCK
@@ -246,8 +279,292 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       }
     }
 
+    // Sub-mode switcher: Ảnh/GIF · QR/Bank · Thẻ chữ · Dashboard
+    item {
+      val subTabs = listOf("Ảnh/GIF", "QR/Bank", "Thẻ chữ", "Dashboard")
+      SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        subTabs.forEachIndexed { idx, label ->
+          SegmentedButton(
+            selected = subTab == idx,
+            onClick = { subTab = idx },
+            shape = SegmentedButtonDefaults.itemShape(idx, subTabs.size),
+            label = { Text(label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+          )
+        }
+      }
+    }
+
+    if (subTab == 1) {
+      item {
+        val selectedBank = VietQrBuilder.BANKS[qrBankIdx.coerceIn(0, VietQrBuilder.BANKS.lastIndex)]
+        SectionCard(
+          title = "Tạo mã QR & VietQR Chuyển khoản",
+          subtitle = "Vẽ QR chuẩn 1-bit pixel sắc nét kèm chữ không răng cưa lên màn E-Ink.",
+          icon = Icons.Rounded.QrCode2,
+        ) {
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            listOf(true to "VietQR Ngân hàng", false to "Link / Chữ").forEachIndexed { i, (isBank, lbl) ->
+              SegmentedButton(
+                selected = qrIsBank == isBank,
+                onClick = { qrIsBank = isBank },
+                shape = SegmentedButtonDefaults.itemShape(i, 2),
+                label = { Text(lbl, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
+              )
+            }
+          }
+          if (qrIsBank) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text("Ngân hàng", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+              Box {
+                OutlinedButton(onClick = { qrBankMenuOpen = true }) {
+                  Text(selectedBank.shortName, maxLines = 1, softWrap = false)
+                }
+                DropdownMenu(expanded = qrBankMenuOpen, onDismissRequest = { qrBankMenuOpen = false }) {
+                  VietQrBuilder.BANKS.forEachIndexed { i, b ->
+                    DropdownMenuItem(
+                      text = { Text("${b.shortName} (${b.bin})") },
+                      onClick = {
+                        qrBankIdx = i
+                        qrBankMenuOpen = false
+                      },
+                    )
+                  }
+                }
+              }
+            }
+            OutlinedTextField(
+              value = qrAccount,
+              onValueChange = { qrAccount = it },
+              label = { Text("Số tài khoản") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+              value = qrAmount,
+              onValueChange = { qrAmount = it.filter { ch -> ch.isDigit() } },
+              label = { Text("Số tiền VND (tuỳ chọn)") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+              value = qrNote,
+              onValueChange = { qrNote = it },
+              label = { Text("Nội dung chuyển khoản (tuỳ chọn)") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          } else {
+            OutlinedTextField(
+              value = qrLink,
+              onValueChange = { qrLink = it },
+              label = { Text("Link URL hoặc văn bản") },
+              maxLines = 3,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("Đảo nền đen / chữ trắng", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = qrInvert, onCheckedChange = { qrInvert = it })
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppTonalButton(
+              text = "Xem trước",
+              onClick = {
+                viewModel.generateAndApplyQrCard(
+                  isVietQr = qrIsBank,
+                  bankBin = selectedBank.bin,
+                  bankName = selectedBank.shortName,
+                  account = qrAccount,
+                  amountVnd = qrAmount.toLongOrNull(),
+                  note = qrNote,
+                  linkOrText = qrLink,
+                  invert = qrInvert,
+                  pushNow = false,
+                )
+              },
+              icon = Icons.Rounded.QrCode2,
+              modifier = Modifier.weight(1f),
+            )
+            AppPrimaryButton(
+              text = "Tạo & Đẩy",
+              onClick = {
+                viewModel.generateAndApplyQrCard(
+                  isVietQr = qrIsBank,
+                  bankBin = selectedBank.bin,
+                  bankName = selectedBank.shortName,
+                  account = qrAccount,
+                  amountVnd = qrAmount.toLongOrNull(),
+                  note = qrNote,
+                  linkOrText = qrLink,
+                  invert = qrInvert,
+                  pushNow = true,
+                )
+              },
+              enabled = ready && !busy,
+              icon = Icons.Rounded.Upload,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+
+    if (subTab == 2) {
+      item {
+        SectionCard(
+          title = "Thẻ Chữ Tiếng Việt & Câu Vui",
+          subtitle = "Render 1-bit không khử răng cưa giúp chữ nhỏ đọc rõ trên E-Ink.",
+          icon = Icons.Rounded.TextFields,
+        ) {
+          OutlinedTextField(
+            value = cardTitle,
+            onValueChange = { cardTitle = it },
+            label = { Text("Tiêu đề (để trống nếu muốn bỏ thanh đen)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = cardBody,
+            onValueChange = { cardBody = it },
+            label = { Text("Nội dung hiển thị") },
+            minLines = 2,
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          AppOutlinedButton(
+            text = "Gợi ý câu vui",
+            onClick = {
+              val nextIdx = (EinkCardRenderer.FUN_QUOTES.indexOf(cardBody) + 1) % EinkCardRenderer.FUN_QUOTES.size
+              cardBody = EinkCardRenderer.FUN_QUOTES[nextIdx]
+            },
+            icon = Icons.Rounded.Casino,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Căn giữa chữ", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = cardCentered, onCheckedChange = { cardCentered = it })
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Khung viền", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = cardBordered, onCheckedChange = { cardBordered = it })
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Đảo màu đen/trắng", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = cardInverted, onCheckedChange = { cardInverted = it })
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppTonalButton(
+              text = "Xem trước",
+              onClick = { viewModel.generateAndApplyTextCard(cardTitle, cardBody, cardCentered, cardInverted, cardBordered, pushNow = false) },
+              icon = Icons.Rounded.TextFields,
+              modifier = Modifier.weight(1f),
+            )
+            AppPrimaryButton(
+              text = "Tạo & Đẩy",
+              onClick = { viewModel.generateAndApplyTextCard(cardTitle, cardBody, cardCentered, cardInverted, cardBordered, pushNow = true) },
+              enabled = ready && !busy,
+              icon = Icons.Rounded.Upload,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+
+    if (subTab == 3) {
+      item {
+        val selectedCity = LiveDashboardClient.CITIES[dashCityIdx.coerceIn(0, LiveDashboardClient.CITIES.lastIndex)]
+        SectionCard(
+          title = "Live Dashboard E-Ink",
+          subtitle = "Lấy dữ liệu Thời tiết (Open-Meteo), Crypto (Binance) và Bóng đá (ESPN) đẩy thẳng lên màn hình.",
+          icon = Icons.Rounded.CloudSync,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text("Khu vực Thời tiết", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Box {
+              OutlinedButton(onClick = { dashCityMenuOpen = true }) {
+                Text(selectedCity.name, maxLines = 1, softWrap = false)
+              }
+              DropdownMenu(expanded = dashCityMenuOpen, onDismissRequest = { dashCityMenuOpen = false }) {
+                LiveDashboardClient.CITIES.forEachIndexed { idx, c ->
+                  DropdownMenuItem(
+                    text = { Text(c.name) },
+                    onClick = {
+                      dashCityIdx = idx
+                      dashCityMenuOpen = false
+                    },
+                  )
+                }
+              }
+            }
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppTonalButton(
+              text = "Thời tiết",
+              onClick = { viewModel.fetchAndApplyDashboard(0, selectedCity, pushNow = false) },
+              enabled = !dashboardBusy,
+              icon = Icons.Rounded.WbSunny,
+              loading = dashboardBusy,
+              modifier = Modifier.weight(1f),
+            )
+            AppPrimaryButton(
+              text = "Đẩy Thời tiết",
+              onClick = { viewModel.fetchAndApplyDashboard(0, selectedCity, pushNow = true) },
+              enabled = ready && !busy && !dashboardBusy,
+              icon = Icons.Rounded.Upload,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppTonalButton(
+              text = "Crypto 24h",
+              onClick = { viewModel.fetchAndApplyDashboard(1, selectedCity, pushNow = false) },
+              enabled = !dashboardBusy,
+              icon = Icons.Rounded.CurrencyBitcoin,
+              modifier = Modifier.weight(1f),
+            )
+            AppPrimaryButton(
+              text = "Đẩy Crypto",
+              onClick = { viewModel.fetchAndApplyDashboard(1, selectedCity, pushNow = true) },
+              enabled = ready && !busy && !dashboardBusy,
+              icon = Icons.Rounded.Upload,
+              modifier = Modifier.weight(1f),
+            )
+          }
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppTonalButton(
+              text = "Bóng đá",
+              onClick = { viewModel.fetchAndApplyDashboard(2, selectedCity, pushNow = false) },
+              enabled = !dashboardBusy,
+              icon = Icons.Rounded.SportsSoccer,
+              modifier = Modifier.weight(1f),
+            )
+            AppPrimaryButton(
+              text = "Đẩy Bóng đá",
+              onClick = { viewModel.fetchAndApplyDashboard(2, selectedCity, pushNow = true) },
+              enabled = ready && !busy && !dashboardBusy,
+              icon = Icons.Rounded.Upload,
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+
     // 2. Video & GIF BLE Stream
-    if (isHmClock) {
+    if (subTab == 0 && isHmClock) {
       item {
         SectionCard(
           title = "Video & GIF Stream",
@@ -324,7 +641,8 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     }
 
     // 3. Crop, Rotate, Contrast & Dither Controls
-    item {
+    if (subTab == 0) {
+      item {
       SectionCard(
         title = "Cắt ghép & Chỉnh màu",
         subtitle = "Áp dụng cho cả ảnh tĩnh và tỷ lệ khung của Video/GIF.",
@@ -424,6 +742,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             )
           }
         }
+      }
       }
     }
 
