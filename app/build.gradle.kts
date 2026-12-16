@@ -11,8 +11,8 @@ android {
     applicationId = "com.epdclock.m3"
     minSdk = 26
     targetSdk = 37
-    versionCode = 11
-    versionName = "1.1.0"
+    versionCode = 12
+    versionName = "1.1.1"
   }
 
   buildTypes {
