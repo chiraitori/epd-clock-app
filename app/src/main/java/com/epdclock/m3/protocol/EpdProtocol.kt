@@ -128,8 +128,9 @@ object EpdProtocol {
   const val HMCLOCK_IMAGE_BLACK = 0x00
   const val HMCLOCK_IMAGE_RED = 0x01
 
-  /** Physical framebuffer: 250 rows of 16 bytes for the 2.13" 250x122 panel. */
+  /** Physical framebuffer: 250 rows of 16 bytes for the 2.13" 250x122 panel; up to 4736 bytes for 2.9" 296x128. */
   const val HMCLOCK_FB_BYTES = 4_000
+  const val HMCLOCK_FB_MAX_BYTES = 4_736
   const val HMCLOCK_FB_STRIDE = 16
   const val HMCLOCK_FB_ROWS = 250
 
@@ -689,7 +690,7 @@ object EpdProtocol {
   fun hmClockImageChunk(red: Boolean, offset: Int, data: ByteArray): ByteArray {
     require(data.isNotEmpty()) { "Image chunk must not be empty" }
     require(offset in 0..0xFFFF) { "Image offset out of range" }
-    require(offset + data.size <= HMCLOCK_FB_BYTES) { "Image chunk exceeds the framebuffer" }
+    require(offset + data.size <= HMCLOCK_FB_MAX_BYTES) { "Image chunk exceeds the framebuffer" }
     val plane = if (red) HMCLOCK_IMAGE_RED else HMCLOCK_IMAGE_BLACK
     return byteArrayOf(
       HMCLOCK_CMD_IMAGE.toByte(),

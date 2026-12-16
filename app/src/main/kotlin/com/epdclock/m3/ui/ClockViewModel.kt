@@ -353,6 +353,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   private var scanJob: Job? = null
   private var connectJob: Job? = null
   private var otaUri: Uri? = null
+  private var lastCheckedRepo: String = GitHubReleaseClient.DEFAULT_REPO
   private val autoSyncedAddresses = mutableSetOf<String>()
 
   init {
@@ -375,6 +376,11 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         _firmwareVersion.value = info.firmwareVersion
         if (info.protocol == ProtocolType.HMCLOCK) {
           _hmClockFace.value = HmClockFace.from(info.displayMode) ?: _hmClockFace.value
+          val targetRepo = firmwareRepoFor(info)
+          if (targetRepo != lastCheckedRepo) {
+            _latestRelease.value = null
+            checkGitHubRelease(silent = true)
+          }
         }
       }
     }
@@ -1460,13 +1466,24 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun firmwareRepoFor(info: DeviceInfo? = ble.deviceInfo.value): String =
+    if (info?.protocol == ProtocolType.HMCLOCK &&
+      (info.panel == PanelSize.P296x128 || info.name?.startsWith("NRF_", ignoreCase = true) == true)
+    ) {
+      GitHubReleaseClient.NRF52811_REPO
+    } else {
+      GitHubReleaseClient.DEFAULT_REPO
+    }
+
   fun checkGitHubRelease(silent: Boolean = false) {
     if (_checkingRelease.value) return
+    val repo = firmwareRepoFor()
+    lastCheckedRepo = repo
     viewModelScope.launch {
       _checkingRelease.value = true
       if (!silent) _releaseError.value = null
       try {
-        val rel = GitHubReleaseClient.fetchLatestRelease()
+        val rel = GitHubReleaseClient.fetchLatestRelease(repo)
         _latestRelease.value = rel
         if (!silent) {
           val relBuild = rel.buildCode

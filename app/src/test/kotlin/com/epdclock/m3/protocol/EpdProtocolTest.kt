@@ -477,6 +477,8 @@ class EpdProtocolTest {
 
     val red = EpdProtocol.hmClockImageChunk(red = true, offset = 0, data = byteArrayOf(3))
     assertEquals(1, red.u(1))
+    val large296 = EpdProtocol.hmClockImageChunk(red = false, offset = 4680, data = ByteArray(56))
+    assertEquals(4736 - 4680 + 4, large296.size)
     assertEquals(0x9B, EpdProtocol.hmClockImageCommit().u(0))
   }
 

@@ -261,10 +261,11 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     // 1. GitHub Releases Firmware OTA Card
     item {
       val remoteRelation = viewModel.compareClockBuild(latestRelease?.buildCode)
+      val firmwareRepo = viewModel.firmwareRepoFor(info)
       SectionCard(
         title = "Cập nhật Firmware đồng hồ (GitHub)",
-        subtitle = clockBuildLabel?.let { "Đang chạy: $it · ${GitHubReleaseClient.DEFAULT_REPO}" }
-          ?: "Nguồn: github.com/${GitHubReleaseClient.DEFAULT_REPO}",
+        subtitle = clockBuildLabel?.let { "Đang chạy: $it · $firmwareRepo" }
+          ?: "Nguồn: github.com/$firmwareRepo",
         icon = Icons.Rounded.CloudSync,
         badgeShape = MaterialShapes.SoftBurst.toShape(),
         trailing = {

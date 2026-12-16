@@ -30,6 +30,7 @@ data class GitHubFirmwareRelease(
 object GitHubReleaseClient {
 
   const val DEFAULT_REPO = "chiraitori/epd-clock-fw"
+  const val NRF52811_REPO = "chiraitori/epd-clock-nrf52811"
   const val APP_REPO = "chiraitori/epd-clock-app"
   private const val USER_AGENT = "EPD-Clock-M3-Android"
   private const val CONNECT_TIMEOUT_MS = 10_000
