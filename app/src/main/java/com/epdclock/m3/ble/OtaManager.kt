@@ -781,7 +781,7 @@ class OtaManager(context: Context) {
     val totalKb = "%.1f".format(total / 1024.0)
     report(OtaPhase.INITIALIZING, 0, "Đang xóa vùng nhớ flash cũ ($totalKb KB)…", 0, total.toLong())
     writeCharacteristic(longValue, EpdProtocol.hmClockOtaBegin(firmwareSize), withResponse = true)
-    delay(300)
+    delay(1_100)
 
     val startMs = SystemClock.elapsedRealtime()
     val totalPages = (total + EpdProtocol.HMCLOCK_OTA_PAGE - 1) / EpdProtocol.HMCLOCK_OTA_PAGE
@@ -793,6 +793,7 @@ class OtaManager(context: Context) {
       image.copyInto(page, 0, offset, offset + take)
       writeCharacteristic(longValue, EpdProtocol.hmClockOtaPageHead(page), withResponse = true)
       writeCharacteristic(longValue, EpdProtocol.hmClockOtaPageTail(page), withResponse = true)
+      delay(12)
       offset += take
       pageIdx += 1
       val pct = ((offset * 100) / total).coerceIn(0, 100)
