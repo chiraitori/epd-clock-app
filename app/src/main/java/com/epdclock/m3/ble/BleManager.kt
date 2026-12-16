@@ -813,9 +813,13 @@ class BleManager(context: Context) {
    * two-day calibration counter.
    */
   private suspend fun syncHmClock(now: ZonedDateTime) {
-    val lunar = LunarCalendar.fromGregorian(now.toLocalDate())
-    hmClockWrite(EpdProtocol.hmClockSetTime(now, lunar))
-    log(LogDirection.INFO, "HMCLOCK time set to ${now.toLocalDate()} ${now.toLocalTime()} (lunar ${lunar.day}/${lunar.month}${if (lunar.leap) " leap" else ""})")
+    // Align to the start of the next second so firmware's 1s RTC ticks stay sub-second accurate.
+    val waitMs = 1000L - (System.currentTimeMillis() % 1000L)
+    if (waitMs in 20L..980L) delay(waitMs)
+    val preciseNow = ZonedDateTime.now(now.zone)
+    val lunar = LunarCalendar.fromGregorian(preciseNow.toLocalDate())
+    hmClockWrite(EpdProtocol.hmClockSetTime(preciseNow, lunar))
+    log(LogDirection.INFO, "HMCLOCK time set to ${preciseNow.toLocalDate()} ${preciseNow.toLocalTime()} (lunar ${lunar.day}/${lunar.month}${if (lunar.leap) " leap" else ""})")
     delay(200)
     val status = readHmClockStatus()
     val sameDate = status.year == now.year &&

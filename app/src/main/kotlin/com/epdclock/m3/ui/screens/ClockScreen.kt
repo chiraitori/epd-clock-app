@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewWeek
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -173,15 +174,33 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               active = ready,
             )
             Column(modifier = Modifier.weight(1f)) {
+              var tickOffsetSec by remember(hmStatus) { mutableStateOf(0L) }
+              var phoneTimeText by remember { mutableStateOf("") }
+              LaunchedEffect(hmStatus) {
+                tickOffsetSec = 0L
+                while (true) {
+                  val nowPhone = java.time.LocalTime.now()
+                  phoneTimeText = "%02d:%02d:%02d".format(nowPhone.hour, nowPhone.minute, nowPhone.second)
+                  val waitMs = 1000L - (System.currentTimeMillis() % 1000L)
+                  kotlinx.coroutines.delay(waitMs.coerceIn(100L, 1000L))
+                  tickOffsetSec++
+                }
+              }
+              val liveClockText = hmStatus?.let { st ->
+                val baseSec = st.hour * 3600L + st.minute * 60L + st.second + tickOffsetSec
+                val secOfDay = ((baseSec % 86400L) + 86400L) % 86400L
+                "%02d:%02d:%02d".format(secOfDay / 3600L, (secOfDay % 3600L) / 60L, secOfDay % 60L)
+              } ?: "--:--:--"
               Text(
-                text = hmStatus?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "--:--",
+                text = liveClockText,
                 style = MaterialTheme.typography.displaySmall,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = hmStatus?.let { "%02d/%02d/%04d".format(it.day, it.month, it.year) }
-                  ?: if (ready) "Đang đọc giờ từ đồng hồ…" else "Kết nối đồng hồ để điều khiển",
+                text = hmStatus?.let {
+                  "%02d/%02d/%04d · ĐT %s".format(it.day, it.month, it.year, phoneTimeText)
+                } ?: if (ready) "Đang đọc giờ từ đồng hồ…" else "Kết nối đồng hồ để điều khiển",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
