@@ -112,23 +112,28 @@ class OtaManager(context: Context) {
     sourceName: String,
     versionLabel: String? = null,
     buildCodeHint: Int? = null,
+    isNrf52811: Boolean? = null,
   ): OtaPackage {
     val pkg = parsePackage(bytes, sourceName, OtaTarget.HMCLOCK_OTA)
     val image = pkg.firmware
+    val detectedArch = pkg.arch.takeIf { it != EpdProtocol.HmClockArch.UNKNOWN }
+      ?: EpdProtocol.detectHmClockArch(image)
+    val resolvedNrf = isNrf52811 ?: (detectedArch == EpdProtocol.HmClockArch.NRF52811)
     val resolvedBuild = pkg.buildCode
       ?: buildCodeHint?.takeIf { it > 0 }
-      ?: EpdProtocol.hmClockPackageBuild(bytes)
-      ?: EpdProtocol.hmClockBuildForTag(versionLabel?.removePrefix("GitHub ")?.trim())
+      ?: EpdProtocol.hmClockPackageBuild(bytes, isNrf52811 = resolvedNrf)
+      ?: EpdProtocol.hmClockBuildForTag(versionLabel?.removePrefix("GitHub ")?.trim(), isNrf52811 = resolvedNrf)
     val crcHex = if (image.size > EpdProtocol.HMCLOCK_OTA_HEADER) {
       val code = image.copyOfRange(EpdProtocol.HMCLOCK_OTA_HEADER, image.size)
       "%08X".format(EpdProtocol.crc32(code))
     } else {
       null
     }
-    val buildTag = EpdProtocol.formatHmClockBuild(resolvedBuild)
+    val buildTag = EpdProtocol.formatHmClockBuild(resolvedBuild, isNrf52811 = resolvedNrf)
+    val knownTag = EpdProtocol.hmClockTagForBuild(resolvedBuild, isNrf52811 = resolvedNrf)
     val ver = when {
       !versionLabel.isNullOrBlank() && buildTag != null && crcHex != null ->
-        if (versionLabel.contains(EpdProtocol.hmClockTagForBuild(resolvedBuild) ?: "\u0000")) {
+        if (knownTag != null && versionLabel.contains(knownTag)) {
           "$versionLabel (build #$resolvedBuild · CRC $crcHex)"
         } else {
           "$versionLabel · $buildTag (CRC $crcHex)"
@@ -145,6 +150,7 @@ class OtaManager(context: Context) {
       version = ver,
       sourceName = sourceName,
       buildCode = resolvedBuild,
+      arch = detectedArch,
     )
   }
 
@@ -169,13 +175,17 @@ class OtaManager(context: Context) {
     }
     if (resolved == OtaTarget.HMCLOCK_OTA) {
       val image = prepareHmClockImage(data)
-      val detectedBuild = EpdProtocol.hmClockPackageBuild(data) ?: EpdProtocol.hmClockPackageBuild(image)
+      val detectedArch = EpdProtocol.detectHmClockArch(image)
+      val isNrf = detectedArch == EpdProtocol.HmClockArch.NRF52811
+      val detectedBuild = EpdProtocol.hmClockPackageBuild(data, isNrf52811 = isNrf)
+        ?: EpdProtocol.hmClockPackageBuild(image, isNrf52811 = isNrf)
       return OtaPackage(
         target = resolved,
         images = listOf(OtaImage(name = name, firmware = image)),
-        version = EpdProtocol.formatHmClockBuild(detectedBuild),
+        version = EpdProtocol.formatHmClockBuild(detectedBuild, isNrf52811 = isNrf),
         sourceName = name,
         buildCode = detectedBuild,
+        arch = detectedArch,
       )
     }
     return OtaPackage(
@@ -1089,8 +1099,12 @@ class OtaManager(context: Context) {
     }
 
     override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-      this@OtaManager.mtu = mtu
-      mtuSignal?.complete(mtu)
+      if (status == BluetoothGatt.GATT_SUCCESS) {
+        this@OtaManager.mtu = mtu
+        mtuSignal?.complete(mtu)
+      } else {
+        mtuSignal?.complete(this@OtaManager.mtu)
+      }
     }
 
     override fun onCharacteristicWrite(

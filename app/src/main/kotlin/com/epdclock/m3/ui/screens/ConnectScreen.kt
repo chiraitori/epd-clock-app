@@ -106,24 +106,35 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   var showLogs by remember { mutableStateOf(false) }
   val ready = connection == ConnectionState.READY
 
+  var pendingQuickConnect by remember { mutableStateOf(false) }
+
   val permissionLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestMultiplePermissions(),
   ) { grants ->
     if (grants.values.all { it }) {
-      viewModel.scan()
+      if (pendingQuickConnect) viewModel.quickConnect() else viewModel.scan()
     } else {
       viewModel.setStatusMessage("Cần cấp quyền Bluetooth để quét đồng hồ.")
     }
+    pendingQuickConnect = false
   }
 
   fun startScan() {
-    if (context.hasBlePermissions()) viewModel.scan()
-    else permissionLauncher.launch(requiredBlePermissions())
+    if (context.hasBlePermissions()) {
+      viewModel.scan()
+    } else {
+      pendingQuickConnect = false
+      permissionLauncher.launch(requiredBlePermissions())
+    }
   }
 
   fun startQuickConnect() {
-    if (context.hasBlePermissions()) viewModel.quickConnect()
-    else permissionLauncher.launch(requiredBlePermissions())
+    if (context.hasBlePermissions()) {
+      viewModel.quickConnect()
+    } else {
+      pendingQuickConnect = true
+      permissionLauncher.launch(requiredBlePermissions())
+    }
   }
 
   LazyColumn(
@@ -182,11 +193,14 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                   val fwText = if (deviceInfo?.protocol == ProtocolType.NRF52) {
                     deviceInfo?.firmwareVersion?.let { " · v$it" }.orEmpty()
                   } else {
-                    EpdProtocol.formatHmClockBuild(deviceInfo?.firmwareVersion)?.let { " · $it" }.orEmpty()
+                    EpdProtocol.formatHmClockBuild(
+                      deviceInfo?.firmwareVersion,
+                      isNrf52811 = viewModel.isNrf52811(deviceInfo),
+                    )?.let { " · $it" }.orEmpty()
                   }
                   "${deviceInfo?.address ?: "BLE GATT sẵn sàng"}$fwText"
                 } else {
-                  "Quét hoặc kết nối nhanh với đồng hồ DLG-CLOCK gần bạn"
+                  "Quét hoặc kết nối nhanh với đồng hồ gần bạn"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = if (ready) FontFamily.Monospace else FontFamily.Default,
@@ -307,7 +321,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               AppTonalButton(
                 text = if (scanning) "Dừng quét" else "Quét BLE",
                 onClick = { if (scanning) viewModel.stopScan() else startScan() },
-                enabled = !busy && connection != ConnectionState.CONNECTING,
+                enabled = scanning || (!busy && connection != ConnectionState.CONNECTING),
                 icon = Icons.Rounded.Search,
                 modifier = Modifier.weight(1f),
               )
@@ -353,7 +367,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       ) {
         if (devices.isEmpty()) {
           Text(
-            text = "Hỗ trợ DLG-CLOCK (DA14585) và EPD-nRF52. Nếu chưa thấy thiết bị, hãy tắt lọc 'Chỉ đồng hồ' để kiểm tra.",
+            text = "Hỗ trợ DLG-CLOCK (DA14585), NRF_EPD (nRF52811) và EPD-nRF52. Nếu chưa thấy thiết bị, hãy tắt lọc 'Chỉ đồng hồ' để kiểm tra.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -435,7 +449,7 @@ fun ConnectScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
     }
 
     // 3. Detailed telemetry when connected
-    if (deviceInfo != null) {
+    if (ready && deviceInfo != null) {
       item {
         val info = deviceInfo!!
         SectionCard(

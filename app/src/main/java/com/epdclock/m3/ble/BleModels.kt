@@ -193,6 +193,11 @@ data class DeviceInfo(
   val imageChunkSize: Int
     get() = reportedMtu?.let { (it - 2).coerceIn(18, 244) } ?: 128
 
+  /** True when this HMCLOCK device is running on the 2.9" nRF52811 port rather than DA14585. */
+  val isNrf52811: Boolean
+    get() = protocol == ProtocolType.HMCLOCK &&
+      (panel == PanelSize.P296x128 || name?.startsWith("NRF_", ignoreCase = true) == true)
+
   /** True when the firmware can drive the red e-paper plane. */
   val supportsRedPlane: Boolean
     get() = when {
@@ -216,13 +221,20 @@ enum class ConnectionState {
   val isConnected: Boolean get() = this == READY
 }
 
-/** Battery telemetry pushed by nRF52 firmware as ASCII `v=<millivolts>`. */
-data class BatteryStatus(val millivolts: Int) {
+/** Battery telemetry: supports both 3.0 V CR2450 coin cells (HMCLOCK) and 3.7 V Li-ion cells. */
+data class BatteryStatus(
+  val millivolts: Int,
+  val isCoinCell: Boolean = false,
+) {
   val volts: Float get() = millivolts / 1000f
 
-  /** Rough single-cell Li-ion curve; firmware reports raw millivolts. */
+  /** Rough voltage-to-percent curve matching CR2450 (2.2–3.0 V) or single-cell Li-ion (3.3–4.2 V). */
   val percent: Int
-    get() = (((millivolts - 3300) * 100) / (4200 - 3300)).coerceIn(0, 100)
+    get() = if (isCoinCell) {
+      (((millivolts - 2200) * 100) / (3000 - 2200)).coerceIn(0, 100)
+    } else {
+      (((millivolts - 3300) * 100) / (4200 - 3300)).coerceIn(0, 100)
+    }
 }
 
 data class SleepSchedule(
@@ -487,6 +499,8 @@ class OtaPackage(
   val version: String? = null,
   val sourceName: String? = null,
   val buildCode: Int? = null,
+  val arch: com.epdclock.m3.protocol.EpdProtocol.HmClockArch =
+    com.epdclock.m3.protocol.EpdProtocol.HmClockArch.UNKNOWN,
 ) {
   init {
     require(images.isNotEmpty()) { "An OTA package needs at least one image" }

@@ -771,6 +771,39 @@ class EpdProtocolTest {
       16,
       com.epdclock.m3.ble.GitHubReleaseClient.parseManifestBuildCode("""{"version":"v1.2.5","build_code":16}"""),
     )
+    // DA14585 v1.2.10 (#21) vs nRF52811 v1.0.3 (#21) & v1.0.11 (#29)
+    assertEquals("v1.2.10 (build #21)", EpdProtocol.formatHmClockBuild(21, isNrf52811 = false))
+    assertEquals("v1.0.3 (build #21)", EpdProtocol.formatHmClockBuild(21, isNrf52811 = true))
+    assertEquals("v1.0.11 (build #29)", EpdProtocol.formatHmClockBuild(29, isNrf52811 = true))
+    assertEquals(21, EpdProtocol.hmClockBuildForTag("v1.2.10", isNrf52811 = false))
+    assertEquals(29, EpdProtocol.hmClockBuildForTag("v1.0.11", isNrf52811 = true))
+  }
+
+  @Test
+  fun detectHmClockArch_distinguishesNrf52811AndDa14585Binaries() {
+    // nRF52811 vector table: SP = 0x20005E00, Reset_Handler = 0x00019201 (Thumb)
+    val nrfBin = ByteArray(64)
+    EpdProtocol.u32le(0x20005E00L).copyInto(nrfBin, 0)
+    EpdProtocol.u32le(0x00019201L).copyInto(nrfBin, 4)
+    val nrfImg = EpdProtocol.buildHmClockImage(nrfBin, version = 29)
+    assertEquals(EpdProtocol.HmClockArch.NRF52811, EpdProtocol.detectHmClockArch(nrfBin))
+    assertEquals(EpdProtocol.HmClockArch.NRF52811, EpdProtocol.detectHmClockArch(nrfImg))
+
+    // DA14585 vector table: SP = 0x07FC8000, Reset_Handler = 0x07FC0201 (Thumb)
+    val daBin = ByteArray(64)
+    EpdProtocol.u32le(0x07FC8000L).copyInto(daBin, 0)
+    EpdProtocol.u32le(0x07FC0201L).copyInto(daBin, 4)
+    val daImg = EpdProtocol.buildHmClockImage(daBin, version = 21)
+    assertEquals(EpdProtocol.HmClockArch.DA14585, EpdProtocol.detectHmClockArch(daBin))
+    assertEquals(EpdProtocol.HmClockArch.DA14585, EpdProtocol.detectHmClockArch(daImg))
+
+    // Coin-cell CR2450 vs Li-ion battery percentage
+    val coin = com.epdclock.m3.ble.BatteryStatus(3000, isCoinCell = true)
+    assertEquals(100, coin.percent)
+    val coinMid = com.epdclock.m3.ble.BatteryStatus(2600, isCoinCell = true)
+    assertEquals(50, coinMid.percent)
+    val liIon = com.epdclock.m3.ble.BatteryStatus(3750, isCoinCell = false)
+    assertEquals(50, liIon.percent)
   }
 
   @Test

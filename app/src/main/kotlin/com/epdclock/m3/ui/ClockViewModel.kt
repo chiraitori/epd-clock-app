@@ -56,6 +56,7 @@ import java.io.File
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -355,6 +356,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   private var otaUri: Uri? = null
   private var lastCheckedRepo: String = GitHubReleaseClient.DEFAULT_REPO
   private val autoSyncedAddresses = mutableSetOf<String>()
+  private val busyCounter = AtomicInteger(0)
 
   init {
     checkGitHubAppRelease(silent = true)
@@ -362,6 +364,18 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       ble.logEvents.collect { event ->
         _logs.update { current -> (current + event).takeLast(MAX_LOG_LINES) }
+      }
+    }
+    viewModelScope.launch {
+      ble.connectionState.collect { state ->
+        if (state == ConnectionState.DISCONNECTED || state == ConnectionState.FAILED) {
+          _hmClockStatus.value = null
+          _pendingOtaConfirmation.value = null
+          if (_animRunning.value) {
+            animJob?.cancel()
+            _animRunning.value = false
+          }
+        }
       }
     }
     viewModelScope.launch {
@@ -379,6 +393,8 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
           val targetRepo = firmwareRepoFor(info)
           if (targetRepo != lastCheckedRepo) {
             _latestRelease.value = null
+            _otaPackage.value = null
+            _pendingOtaConfirmation.value = null
             checkGitHubRelease(silent = true)
           }
         }
@@ -388,17 +404,28 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   // ------------------------------------------------------------------ helpers
 
+  private inline fun <T> withBusyState(block: () -> T): T {
+    if (busyCounter.incrementAndGet() > 0) _busy.value = true
+    return try {
+      block()
+    } finally {
+      if (busyCounter.decrementAndGet() <= 0) {
+        busyCounter.set(0)
+        _busy.value = false
+      }
+    }
+  }
+
   private fun launchAction(block: suspend () -> Unit) {
     viewModelScope.launch {
-      _busy.value = true
-      try {
-        block()
-      } catch (error: CancellationException) {
-        throw error
-      } catch (error: Exception) {
-        _statusMessage.value = error.message ?: "Operation failed"
-      } finally {
-        _busy.value = false
+      withBusyState {
+        try {
+          block()
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          _statusMessage.value = error.message ?: "Operation failed"
+        }
       }
     }
   }
@@ -439,6 +466,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun stopScan() {
+    scanJob?.cancel()
     ble.stopScan()
   }
 
@@ -484,15 +512,14 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     scanJob?.cancel()
     connectJob?.cancel()
     connectJob = viewModelScope.launch {
-      _busy.value = true
-      try {
-        finishConnect(device.address, device.name)
-      } catch (error: CancellationException) {
-        throw error
-      } catch (error: Exception) {
-        _statusMessage.value = error.message ?: "Connection failed"
-      } finally {
-        _busy.value = false
+      withBusyState {
+        try {
+          finishConnect(device.address, device.name)
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          _statusMessage.value = error.message ?: "Connection failed"
+        }
       }
     }
   }
@@ -512,39 +539,39 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     scanJob?.cancel()
     connectJob?.cancel()
     connectJob = viewModelScope.launch {
-      _busy.value = true
-      try {
-        val saved = _savedClock.value
-        if (saved != null) {
-          _statusMessage.value = "Đang nối nhanh tới ${saved.displayName}…"
-          val directResult = runCatching {
-            finishConnect(saved.address, saved.name, timeoutMs = QUICK_DIRECT_TIMEOUT_MS)
+      withBusyState {
+        try {
+          val saved = _savedClock.value
+          if (saved != null) {
+            _statusMessage.value = "Đang nối nhanh tới ${saved.displayName}…"
+            val directResult = runCatching {
+              finishConnect(saved.address, saved.name, timeoutMs = QUICK_DIRECT_TIMEOUT_MS)
+            }
+            directResult.onFailure { if (it is CancellationException) throw it }
+            if (directResult.isSuccess) return@withBusyState
           }
-          directResult.onFailure { if (it is CancellationException) throw it }
-          if (directResult.isSuccess) return@launch
-        }
 
-        _scanning.value = true
-        _statusMessage.value = "Đang tìm đồng hồ gần bạn…"
-        val results = ble.scan(
-          durationMs = QUICK_SCAN_TIMEOUT_MS,
-          clocksOnly = true,
-          earlyMatchGraceMs = QUICK_SCAN_GRACE_MS,
-        )
-        _scanning.value = false
-        val best = results.firstOrNull()
-        if (best == null) {
-          _statusMessage.value = "Không tìm thấy đồng hồ gần bạn. Hãy thử Quét BLE."
-        } else {
-          finishConnect(best.address, best.name)
+          _scanning.value = true
+          _statusMessage.value = "Đang tìm đồng hồ gần bạn…"
+          val results = ble.scan(
+            durationMs = QUICK_SCAN_TIMEOUT_MS,
+            clocksOnly = true,
+            earlyMatchGraceMs = QUICK_SCAN_GRACE_MS,
+          )
+          _scanning.value = false
+          val best = results.firstOrNull()
+          if (best == null) {
+            _statusMessage.value = "Không tìm thấy đồng hồ gần bạn. Hãy thử Quét BLE."
+          } else {
+            finishConnect(best.address, best.name)
+          }
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          _statusMessage.value = error.message ?: "Kết nối nhanh thất bại"
+        } finally {
+          _scanning.value = false
         }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (error: Exception) {
-        _statusMessage.value = error.message ?: "Kết nối nhanh thất bại"
-      } finally {
-        _scanning.value = false
-        _busy.value = false
       }
     }
   }
@@ -720,7 +747,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun updateHmEventTitle(title: String) {
-    _hmEventTitle.value = title.take(EpdProtocol.HMCLOCK_EVENT_TEXT_MAX)
+    _hmEventTitle.value = EpdProtocol.truncateUtf8(title, EpdProtocol.HMCLOCK_EVENT_TEXT_MAX)
   }
 
   fun sendHmClockEvent() {
@@ -734,7 +761,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun updateHmNoteDraft(text: String) {
-    _hmNoteDraft.value = text.take(EpdProtocol.HMCLOCK_NOTE_TEXT_MAX)
+    _hmNoteDraft.value = EpdProtocol.truncateUtf8(text, EpdProtocol.HMCLOCK_NOTE_TEXT_MAX)
   }
 
   fun appendHmClockNote() {
@@ -1463,6 +1490,10 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun loadBundledHmClockFirmware() {
+    if (isNrf52811()) {
+      _statusMessage.value = "Bản sẵn có chỉ dành cho DA14585 — hãy tải firmware nRF52811 từ GitHub."
+      return
+    }
     otaUri = null
     _otaTarget.value = OtaTarget.HMCLOCK_OTA
     viewModelScope.launch {
@@ -1470,7 +1501,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         _otaPackage.value = withContext(Dispatchers.IO) {
           ota.loadBundledHmClockPackage()
         }
-        _statusMessage.value = "Đã chọn firmware tích hợp (15 mặt đồng hồ)"
+        _statusMessage.value = "Đã chọn firmware tích hợp DA14585 (15 mặt đồng hồ)"
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
@@ -1479,10 +1510,24 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun isNrf52811(info: DeviceInfo? = ble.deviceInfo.value): Boolean =
+    info?.isNrf52811 == true
+
+  fun isPackageArchMismatch(pkg: OtaPackage?, info: DeviceInfo? = ble.deviceInfo.value): Boolean {
+    if (pkg == null || pkg.target != OtaTarget.HMCLOCK_OTA || info?.protocol != ProtocolType.HMCLOCK) {
+      return false
+    }
+    if (pkg.arch == EpdProtocol.HmClockArch.UNKNOWN) return false
+    val deviceArch = if (info.isNrf52811) {
+      EpdProtocol.HmClockArch.NRF52811
+    } else {
+      EpdProtocol.HmClockArch.DA14585
+    }
+    return pkg.arch != deviceArch
+  }
+
   fun firmwareRepoFor(info: DeviceInfo? = ble.deviceInfo.value): String =
-    if (info?.protocol == ProtocolType.HMCLOCK &&
-      (info.panel == PanelSize.P296x128 || info.name?.startsWith("NRF_", ignoreCase = true) == true)
-    ) {
+    if (isNrf52811(info)) {
       GitHubReleaseClient.NRF52811_REPO
     } else {
       GitHubReleaseClient.DEFAULT_REPO
@@ -1490,6 +1535,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   fun checkGitHubRelease(silent: Boolean = false) {
     if (_checkingRelease.value) return
+    val isNrf = isNrf52811()
     val repo = firmwareRepoFor()
     lastCheckedRepo = repo
     viewModelScope.launch {
@@ -1501,7 +1547,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         if (!silent) {
           val relBuild = rel.buildCode
           val relation = compareClockBuild(relBuild)
-          val clockLabel = EpdProtocol.formatHmClockBuild(_firmwareVersion.value)
+          val clockLabel = EpdProtocol.formatHmClockBuild(_firmwareVersion.value, isNrf52811 = isNrf)
           _statusMessage.value = when (relation) {
             FirmwareRelation.UP_TO_DATE ->
               "Đồng hồ đã ở bản mới nhất (${clockLabel ?: rel.tagName})"
@@ -1549,6 +1595,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
       _downloadingRelease.value = true
       _releaseError.value = null
       try {
+        val isNrf = isNrf52811()
         val bytes = GitHubReleaseClient.downloadAsset(rel.downloadUrl)
         _otaPackage.value = withContext(Dispatchers.IO) {
           ota.parseHmClockReleaseBytes(
@@ -1556,6 +1603,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             sourceName = rel.assetName,
             versionLabel = "GitHub ${rel.tagName}",
             buildCodeHint = rel.buildCode,
+            isNrf52811 = isNrf,
           )
         }
         _statusMessage.value = "Đã tải ${rel.assetName} (${rel.tagName}) — sẵn sàng nạp OTA"
@@ -1670,21 +1718,31 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
   fun flashFirmware(force: Boolean = false) {
     val pkg = _otaPackage.value
-    val address = ble.deviceInfo.value?.address
+    val info = ble.deviceInfo.value
+    val address = info?.address
     if (pkg == null) {
-      _statusMessage.value = "Pick a firmware package first"
+      _statusMessage.value = "Chọn gói firmware trước khi nạp"
       return
     }
     if (address == null) {
-      _statusMessage.value = "Connect to the clock before updating"
+      _statusMessage.value = "Kết nối đồng hồ trước khi cập nhật"
       return
     }
+    if (isPackageArchMismatch(pkg, info)) {
+      val targetLabel = if (info.isNrf52811) "nRF52811" else "DA14585"
+      _statusMessage.value =
+        "Sai dòng chip! Gói này dành cho ${pkg.arch.label}, không thể nạp lên đồng hồ $targetLabel."
+      return
+    }
+    val isNrf = isNrf52811(info)
     if (!force && pkg.target == OtaTarget.HMCLOCK_OTA) {
       val relation = compareClockBuild(pkg.buildCode)
       if (relation == FirmwareRelation.UP_TO_DATE || relation == FirmwareRelation.DOWNGRADE) {
-        val clockVer = EpdProtocol.formatHmClockBuild(_firmwareVersion.value)
+        val clockVer = EpdProtocol.formatHmClockBuild(_firmwareVersion.value, isNrf52811 = isNrf)
           ?: "build #${_firmwareVersion.value}"
-        val pkgVer = pkg.version ?: EpdProtocol.formatHmClockBuild(pkg.buildCode) ?: (pkg.sourceName ?: "gói OTA")
+        val pkgVer = pkg.version
+          ?: EpdProtocol.formatHmClockBuild(pkg.buildCode, isNrf52811 = isNrf)
+          ?: (pkg.sourceName ?: "gói OTA")
         _pendingOtaConfirmation.value = PendingOtaConfirmation(
           relation = relation,
           clockVersionLabel = clockVer,
@@ -1694,20 +1752,43 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
     _pendingOtaConfirmation.value = null
+    val knownName = info.name
     viewModelScope.launch {
-      try {
-        if (pkg.target == OtaTarget.HMCLOCK_OTA) {
-          // HMCLOCK OTA shares the 0xFF00 service with the app link, so the
-          // normal connection has to be released before the updater connects.
-          _statusMessage.value = "Releasing the clock for the update…"
-          runCatching { ble.disconnect() }
-          delay(400)
+      withBusyState {
+        try {
+          if (pkg.target == OtaTarget.HMCLOCK_OTA) {
+            // HMCLOCK OTA shares the 0xFF00 service with the app link, so the
+            // normal connection has to be released before the updater connects.
+            _statusMessage.value = "Đang giải phóng kênh BLE để nạp OTA…"
+            runCatching { ble.disconnect() }
+            delay(450)
+          }
+          ota.flash(address, pkg)
+          if (pkg.target == OtaTarget.HMCLOCK_OTA) {
+            _statusMessage.value = "Nạp OTA xong! Đang chờ đồng hồ khởi động lại để nối lại…"
+            delay(2_600)
+            val reconnected = runCatching {
+              finishConnect(address, knownName, timeoutMs = 10_000L)
+            }
+            if (reconnected.isSuccess) {
+              val updatedVer = EpdProtocol.formatHmClockBuild(
+                ble.deviceInfo.value?.firmwareVersion,
+                isNrf52811 = isNrf52811(),
+              )
+              _statusMessage.value = if (updatedVer != null) {
+                "Cập nhật xong & đã nối lại ($updatedVer)"
+              } else {
+                "Cập nhật xong & đã nối lại đồng hồ"
+              }
+            } else {
+              _statusMessage.value = "Cập nhật xong! Nhấn Kết nối nhanh để kết nối lại."
+            }
+          }
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          _statusMessage.value = error.message ?: "Cập nhật firmware thất bại"
         }
-        ota.flash(address, pkg)
-      } catch (error: CancellationException) {
-        throw error
-      } catch (error: Exception) {
-        _statusMessage.value = error.message ?: "Firmware update failed"
       }
     }
   }
@@ -1735,6 +1816,10 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
   fun startGifAnimation(uri: Uri, fps: Int = 4) {
     if (ble.deviceInfo.value?.protocol != ProtocolType.HMCLOCK) {
       _statusMessage.value = "Chế độ Animation cần kết nối HMCLOCK"
+      return
+    }
+    if (isNrf52811()) {
+      _statusMessage.value = "Đồng hồ nRF52811 hiện chưa hỗ trợ stream Video/GIF — hãy gửi ảnh tĩnh."
       return
     }
     val panel = _panelSize.value

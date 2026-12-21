@@ -136,6 +136,7 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
 
   val ready = connection == ConnectionState.READY
   val isHmClock = info == null || info?.protocol == ProtocolType.HMCLOCK
+  val isNrf52811 = ready && viewModel.isNrf52811(info)
   val hmClockStatus by viewModel.hmClockStatus.collectAsStateWithLifecycle()
   val redCapable = if (info?.protocol == ProtocolType.HMCLOCK) {
     hmClockStatus?.supportsRedPlane ?: (panel != PanelSize.P212x104)
@@ -563,8 +564,8 @@ fun ImageScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
       }
     }
 
-    // 2. Video & GIF BLE Stream
-    if (subTab == 0 && isHmClock) {
+    // 2. Video & GIF BLE Stream (DA14585 HMCLOCK only)
+    if (subTab == 0 && isHmClock && !isNrf52811) {
       item {
         SectionCard(
           title = "Video & GIF Stream",

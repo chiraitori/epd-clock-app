@@ -133,8 +133,10 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
   val worldTzLabel by viewModel.worldTzLabel.collectAsStateWithLifecycle()
   val worldTzDisplayName by viewModel.worldTzDisplayName.collectAsStateWithLifecycle()
   val recentWorldTimezones by viewModel.recentWorldTimezones.collectAsStateWithLifecycle()
+  val busy by viewModel.busy.collectAsStateWithLifecycle()
 
   val ready = connection == ConnectionState.READY
+  val canSend = ready && !busy
   val isNrf52 = info?.protocol == ProtocolType.NRF52
   val isHmClock = info == null || info?.protocol == ProtocolType.HMCLOCK
   var editingStart by remember { mutableStateOf(false) }
@@ -174,10 +176,12 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               active = ready,
             )
             Column(modifier = Modifier.weight(1f)) {
-              var tickOffsetSec by remember(hmStatus) { mutableStateOf(0L) }
+              val activeStatus = if (ready) hmStatus else null
+              var tickOffsetSec by remember(activeStatus) { mutableStateOf(0L) }
               var phoneTimeText by remember { mutableStateOf("") }
-              LaunchedEffect(hmStatus) {
+              LaunchedEffect(activeStatus) {
                 tickOffsetSec = 0L
+                if (activeStatus == null) return@LaunchedEffect
                 while (true) {
                   val nowPhone = java.time.LocalTime.now()
                   phoneTimeText = "%02d:%02d:%02d".format(nowPhone.hour, nowPhone.minute, nowPhone.second)
@@ -186,7 +190,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                   tickOffsetSec++
                 }
               }
-              val liveClockText = hmStatus?.let { st ->
+              val liveClockText = activeStatus?.let { st ->
                 val baseSec = st.hour * 3600L + st.minute * 60L + st.second + tickOffsetSec
                 val secOfDay = ((baseSec % 86400L) + 86400L) % 86400L
                 "%02d:%02d:%02d".format(secOfDay / 3600L, (secOfDay % 3600L) / 60L, secOfDay % 60L)
@@ -198,7 +202,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.Bold,
               )
               Text(
-                text = hmStatus?.let {
+                text = activeStatus?.let {
                   "%02d/%02d/%04d · ĐT %s".format(it.day, it.month, it.year, phoneTimeText)
                 } ?: if (ready) "Đang đọc giờ từ đồng hồ…" else "Kết nối đồng hồ để điều khiển",
                 style = MaterialTheme.typography.bodySmall,
@@ -223,7 +227,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             AppPrimaryButton(
               text = "Đồng bộ giờ",
               onClick = viewModel::syncTime,
-              enabled = ready,
+              enabled = canSend,
               icon = Icons.Rounded.Sync,
               modifier = Modifier.weight(1f),
             )
@@ -231,7 +235,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               AppTonalButton(
                 text = "Làm mới EPD",
                 onClick = viewModel::quickRefreshHmClock,
-                enabled = ready,
+                enabled = canSend,
                 icon = Icons.Rounded.Refresh,
                 modifier = Modifier.weight(1f),
               )
@@ -244,14 +248,14 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 selected = hm24h,
                 onClick = { if (!hm24h) viewModel.toggleHmClockFormat() },
                 shape = SegmentedButtonDefaults.itemShape(0, 2),
-                enabled = ready,
+                enabled = canSend,
                 label = { Text("Định dạng 24h", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               )
               SegmentedButton(
                 selected = !hm24h,
                 onClick = { if (hm24h) viewModel.toggleHmClockFormat() },
                 shape = SegmentedButtonDefaults.itemShape(1, 2),
-                enabled = ready,
+                enabled = canSend,
                 label = { Text("12h (SA/CH)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               )
             }
@@ -270,7 +274,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           trailing = {
             FilledTonalButton(
               onClick = viewModel::nextHmClockFace,
-              enabled = ready,
+              enabled = canSend,
               modifier = Modifier
                 .defaultMinSize(minWidth = 1.dp, minHeight = 36.dp)
                 .height(36.dp),
@@ -292,7 +296,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                   FaceGridTile(
                     face = candidate,
                     selected = hmFace == candidate,
-                    enabled = ready,
+                    enabled = canSend,
                     onClick = { viewModel.selectHmClockFace(candidate) },
                     modifier = Modifier.weight(1f),
                   )
@@ -327,7 +331,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             listOf(5, 15, 25, 45).forEach { mins ->
               FilledTonalButton(
                 onClick = { viewModel.startHmClockTimer(mins) },
-                enabled = ready,
+                enabled = canSend,
                 modifier = Modifier
                   .weight(1f)
                   .defaultMinSize(minWidth = 1.dp, minHeight = 42.dp)
@@ -345,14 +349,14 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             AppOutlinedButton(
               text = if (hmStatus?.timerState == 2) "Tiếp tục" else "Tạm dừng",
               onClick = viewModel::pauseHmClockTimer,
-              enabled = ready,
+              enabled = canSend,
               icon = if (hmStatus?.timerState == 2) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
               modifier = Modifier.weight(1f),
             )
             AppOutlinedButton(
               text = "Dừng",
               onClick = viewModel::stopHmClockTimer,
-              enabled = ready,
+              enabled = canSend,
               icon = Icons.Rounded.Stop,
               modifier = Modifier.weight(1f),
             )
@@ -451,7 +455,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               onClick = {
                 viewModel.setHmClockWorldTimezone(worldTzOffsetMin, worldTzLabel, worldTzDisplayName)
               },
-              enabled = ready,
+              enabled = canSend,
               icon = Icons.AutoMirrored.Rounded.Send,
               modifier = Modifier.weight(1f),
             )
@@ -476,13 +480,13 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             AppPrimaryButton(
               text = "Hiệu chuẩn",
               onClick = viewModel::calibrateHmClock,
-              enabled = ready && hmStatus?.canCalibrate == true,
+              enabled = canSend && hmStatus?.canCalibrate == true,
               modifier = Modifier.weight(1f),
             )
             AppTonalButton(
               text = "Đọc trạng thái",
               onClick = viewModel::refreshHmClockStatus,
-              enabled = ready,
+              enabled = canSend,
               modifier = Modifier.weight(1f),
             )
           }
@@ -501,7 +505,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
                 selected = weekStart == start,
                 onClick = { viewModel.setWeekStart(start) },
                 shape = SegmentedButtonDefaults.itemShape(index, WeekStart.entries.size),
-                enabled = ready && isNrf52,
+                enabled = canSend && isNrf52,
                 label = { Text(start.label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
               )
             }
@@ -520,7 +524,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               FilterChip(
                 selected = face == candidate,
                 onClick = { viewModel.selectClockFace(candidate) },
-                enabled = ready,
+                enabled = canSend,
                 label = { Text(candidate.label) },
               )
             }
@@ -571,14 +575,14 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           AppPrimaryButton(
             text = "Lưu lịch ngủ",
             onClick = viewModel::saveSleepSchedule,
-            enabled = ready,
+            enabled = canSend,
             modifier = Modifier.weight(1f),
           )
           if (!isHmClock) {
             AppTonalButton(
               text = "Đọc đồng hồ",
               onClick = viewModel::loadSleepSchedule,
-              enabled = ready,
+              enabled = canSend,
               modifier = Modifier.weight(1f),
             )
           }
@@ -597,7 +601,7 @@ fun ClockScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
         ) {
           Button(
             onClick = { confirmingFactoryReset = true },
-            enabled = ready,
+            enabled = canSend,
             shapes = ButtonDefaults.shapes(),
             colors = ButtonDefaults.buttonColors(
               containerColor = MaterialTheme.colorScheme.error,

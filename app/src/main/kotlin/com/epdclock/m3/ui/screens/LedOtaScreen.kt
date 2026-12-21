@@ -104,10 +104,12 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
 
   val ready = connection == ConnectionState.READY
   val isNrf52 = info?.protocol == ProtocolType.NRF52
+  val isNrf52811 = ready && viewModel.isNrf52811(info)
   val clockBuildLabel = when {
     !ready -> null
     isNrf52 -> clockFirmwareVersion?.let { "v$it" }
-    else -> EpdProtocol.formatHmClockBuild(clockFirmwareVersion) ?: "Chưa rõ (nâng ≥ v1.2.5)"
+    else -> EpdProtocol.formatHmClockBuild(clockFirmwareVersion, isNrf52811 = isNrf52811)
+      ?: "Chưa rõ (nâng ≥ v1.2.5)"
   }
 
   var masks by remember { mutableStateOf(setOf(2)) }
@@ -373,9 +375,9 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           AppTonalButton(
-            text = "Bản sẵn có",
+            text = if (isNrf52811) "Chỉ DA14585" else "Bản sẵn có",
             onClick = viewModel::loadBundledHmClockFirmware,
-            enabled = !otaProgress.phase.isActive,
+            enabled = !otaProgress.phase.isActive && !isNrf52811,
             icon = Icons.Rounded.Memory,
             modifier = Modifier.weight(1f),
           )
@@ -418,7 +420,8 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
 
     // 3. Flash Firmware & Live Progress
     item {
-      val pkgRelation = if (ready && otaPackage?.target == OtaTarget.HMCLOCK_OTA) {
+      val pkgArchMismatch = ready && viewModel.isPackageArchMismatch(otaPackage, info)
+      val pkgRelation = if (ready && !pkgArchMismatch && otaPackage?.target == OtaTarget.HMCLOCK_OTA) {
         viewModel.compareClockBuild(otaPackage?.buildCode)
       } else {
         FirmwareRelation.UNKNOWN
@@ -441,6 +444,9 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
             ) {
               InfoRow("Gói đã nạp", pkg.sourceName ?: "firmware", mono = true)
               InfoRow("Phiên bản gói", pkg.version ?: "—")
+              if (pkg.arch != EpdProtocol.HmClockArch.UNKNOWN) {
+                InfoRow("Dòng chip gói", pkg.arch.label)
+              }
               if (clockBuildLabel != null) {
                 InfoRow("Đang chạy", clockBuildLabel)
               }
@@ -448,7 +454,13 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
               InfoRow("Kích thước", formatBytes(pkg.firmwareSize))
             }
           }
-          when (pkgRelation) {
+          if (pkgArchMismatch) {
+            Text(
+              text = "Sai dòng chip! Gói ${pkg.arch.label} không tương thích với đồng hồ đang kết nối — đã khóa nút nạp để tránh brick.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
+          } else when (pkgRelation) {
             FirmwareRelation.UP_TO_DATE -> Text(
               text = "Đồng hồ đang chạy sẵn phiên bản này rồi — không cần nạp lại.",
               style = MaterialTheme.typography.bodySmall,
@@ -532,7 +544,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          val flashEnabled = ready && otaPackage != null && !otaProgress.phase.isActive
+          val flashEnabled = ready && otaPackage != null && !pkgArchMismatch && !otaProgress.phase.isActive && !busy
           if (pkgRelation == FirmwareRelation.UP_TO_DATE) {
             AppOutlinedButton(
               text = "Nạp lại (cùng bản)",
@@ -663,7 +675,7 @@ fun LedOtaScreen(viewModel: ClockViewModel, modifier: Modifier = Modifier) {
           }
         }
       }
-    } else {
+    } else if (isNrf52811) {
       item {
         var rgbMode by remember { mutableStateOf(2) }
         var rgbAutoOff by remember { mutableStateOf(15f) }

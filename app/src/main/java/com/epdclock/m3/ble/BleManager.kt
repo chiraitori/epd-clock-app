@@ -51,7 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -125,7 +124,7 @@ class BleManager(context: Context) {
 
   @Volatile private var activeScanStop: CompletableDeferred<Unit>? = null
 
-  private val writeMutex = Mutex()
+  private val gattMutex = Mutex()
   private val vnSequence = AtomicInteger(0)
   private val scannedHmClockBuilds = ConcurrentHashMap<String, Int>()
 
@@ -465,27 +464,16 @@ class BleManager(context: Context) {
   }
 
   suspend fun disconnect() {
-    val current = gatt
-    gatt = null
-    mainCharacteristic = null
-    rxtxCharacteristic = null
-    versionCharacteristic = null
-    hmClockLongValue = null
-    hmClockAdc = null
-    hmClockSleepCache = SleepSchedule.DISABLED
-    if (current != null) {
-      runCatching { current.disconnect() }
-      runCatching { current.close() }
-    }
-    failAllWaiters(BleException("Disconnected"))
+    closeGatt()
+    _battery.value = null
     _connectionState.value = ConnectionState.DISCONNECTED
     _deviceInfo.update { it?.copy(protocol = ProtocolType.UNKNOWN) }
   }
 
   fun close() {
     runCatching { scope.cancel() }
-    gatt?.let { runCatching { it.disconnect() }; runCatching { it.close() } }
-    gatt = null
+    closeGatt()
+    _battery.value = null
     _connectionState.value = ConnectionState.DISCONNECTED
   }
 
@@ -500,7 +488,20 @@ class BleManager(context: Context) {
     hmClockAdc = null
     hmClockSleepCache = SleepSchedule.DISABLED
     protocolType = ProtocolType.UNKNOWN
-    failAllWaiters(BleException("Connection closed"))
+    val closedError = BleException("Connection closed")
+    connectionSignal?.completeExceptionally(closedError)
+    discoverySignal?.completeExceptionally(closedError)
+    mtuSignal?.completeExceptionally(closedError)
+    writeSignal?.completeExceptionally(closedError)
+    descriptorSignal?.completeExceptionally(closedError)
+    readSignal?.completeExceptionally(closedError)
+    connectionSignal = null
+    discoverySignal = null
+    mtuSignal = null
+    writeSignal = null
+    descriptorSignal = null
+    readSignal = null
+    failAllWaiters(closedError)
     if (current != null) {
       runCatching { current.disconnect() }
       runCatching { current.close() }
@@ -514,14 +515,14 @@ class BleManager(context: Context) {
     writeTo(characteristic, packet, withResponse)
   }
 
-  /** Writes to an explicit characteristic, serialized with every other write. */
+  /** Writes to an explicit characteristic, serialized with every other GATT operation. */
   private suspend fun writeTo(
     characteristic: BluetoothGattCharacteristic,
     packet: ByteArray,
     withResponse: Boolean = true,
     quiet: Boolean = false,
   ) {
-    writeMutex.withLock {
+    gattMutex.withLock {
       val activeGatt = gatt ?: throw BleException("Not connected")
       writeCharacteristic(activeGatt, characteristic, packet, withResponse)
       if (!quiet) log(LogDirection.OUT, toHex(packet))
@@ -571,18 +572,27 @@ class BleManager(context: Context) {
 
   @SuppressLint("MissingPermission")
   private suspend fun writeDescriptor(descriptor: BluetoothGattDescriptor, value: ByteArray) {
-    val activeGatt = gatt ?: throw BleException("Not connected")
-    val signal = CompletableDeferred<Int>()
-    descriptorSignal = signal
-    val ok = activeGatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
-    if (!ok) {
+    gattMutex.withLock {
+      val activeGatt = gatt ?: throw BleException("Not connected")
+      val signal = CompletableDeferred<Int>()
+      descriptorSignal = signal
+      val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        activeGatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
+      } else {
+        @Suppress("DEPRECATION")
+        descriptor.value = value
+        @Suppress("DEPRECATION")
+        activeGatt.writeDescriptor(descriptor)
+      }
+      if (!ok) {
+        descriptorSignal = null
+        throw BleException("Could not write the notification descriptor")
+      }
+      val result = withTimeoutOrNull(WRITE_TIMEOUT_MS) { signal.await() }
       descriptorSignal = null
-      throw BleException("Could not write the notification descriptor")
-    }
-    val result = withTimeoutOrNull(WRITE_TIMEOUT_MS) { signal.await() }
-    descriptorSignal = null
-    if (result == null || result != BluetoothGatt.GATT_SUCCESS) {
-      throw BleException("Enabling notifications failed")
+      if (result == null || result != BluetoothGatt.GATT_SUCCESS) {
+        throw BleException("Enabling notifications failed")
+      }
     }
   }
 
@@ -597,17 +607,19 @@ class BleManager(context: Context) {
 
   @SuppressLint("MissingPermission")
   private suspend fun readCharacteristic(characteristic: BluetoothGattCharacteristic): ByteArray {
-    val activeGatt = gatt ?: throw BleException("Not connected")
-    val signal = CompletableDeferred<ByteArray>()
-    readSignal = signal
-    val started = activeGatt.readCharacteristic(characteristic)
-    if (!started) {
+    return gattMutex.withLock {
+      val activeGatt = gatt ?: throw BleException("Not connected")
+      val signal = CompletableDeferred<ByteArray>()
+      readSignal = signal
+      val started = activeGatt.readCharacteristic(characteristic)
+      if (!started) {
+        readSignal = null
+        throw BleException("GATT rejected the read")
+      }
+      val result = withTimeoutOrNull(READ_TIMEOUT_MS) { signal.await() }
       readSignal = null
-      throw BleException("GATT rejected the read")
+      result ?: throw BleException("GATT read timed out")
     }
-    val result = withTimeoutOrNull(READ_TIMEOUT_MS) { signal.await() }
-    readSignal = null
-    return result ?: throw BleException("GATT read timed out")
   }
 
   // --------------------------------------------------------------- replies
@@ -802,7 +814,7 @@ class BleManager(context: Context) {
     val characteristic = hmClockAdc ?: return _battery.value
     val value = runCatching { readCharacteristic(characteristic) }.getOrNull() ?: return null
     val millivolts = EpdProtocol.parseHmClockAdc(value) ?: return null
-    val status = BatteryStatus(millivolts)
+    val status = BatteryStatus(millivolts, isCoinCell = millivolts <= 3450)
     _battery.value = status
     return status
   }
@@ -822,10 +834,10 @@ class BleManager(context: Context) {
     log(LogDirection.INFO, "HMCLOCK time set to ${preciseNow.toLocalDate()} ${preciseNow.toLocalTime()} (lunar ${lunar.day}/${lunar.month}${if (lunar.leap) " leap" else ""})")
     delay(200)
     val status = readHmClockStatus()
-    val sameDate = status.year == now.year &&
-      status.month == now.monthValue &&
-      status.day == now.dayOfMonth
-    val expectedMinute = now.hour * 60 + now.minute
+    val sameDate = status.year == preciseNow.year &&
+      status.month == preciseNow.monthValue &&
+      status.day == preciseNow.dayOfMonth
+    val expectedMinute = preciseNow.hour * 60 + preciseNow.minute
     val actualMinute = status.hour * 60 + status.minute
     var delta = actualMinute - expectedMinute
     if (delta > 720) delta -= 1440
@@ -835,7 +847,6 @@ class BleManager(context: Context) {
         "The clock read back a different time (${status.timeText})",
       )
     }
-    _deviceInfo.update { it?.copy(displayMode = it.displayMode) }
   }
 
   /** `0x90` — flips the firmware between 24-hour and 12-hour display. */
@@ -1765,7 +1776,7 @@ class BleManager(context: Context) {
       while (offset < data.size) {
         val end = minOf(offset + DA14585_IMAGE_CHUNK, data.size)
         val chunk = data.copyOfRange(offset, end)
-        writeMutex.withLock {
+        gattMutex.withLock {
           writeCharacteristic(
             activeGatt,
             characteristic,
@@ -2060,14 +2071,34 @@ class BleManager(context: Context) {
     value.size >= 3 && value.all { it.toInt() in 0x20..0x7E || it.toInt() == 0x0A }
 
   private val gattCallback = object : BluetoothGattCallback() {
+    @SuppressLint("MissingPermission")
     override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
       if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
         connectionSignal?.complete(status)
         log(LogDirection.INFO, "GATT connected")
       } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-        connectionSignal?.completeExceptionally(BleException("GATT disconnected (status $status)"))
-        failAllWaiters(BleException("The clock disconnected"))
-        _connectionState.value = ConnectionState.DISCONNECTED
+        val disconnectErr = BleException("The clock disconnected (status $status)")
+        connectionSignal?.completeExceptionally(disconnectErr)
+        discoverySignal?.completeExceptionally(disconnectErr)
+        mtuSignal?.completeExceptionally(disconnectErr)
+        writeSignal?.completeExceptionally(disconnectErr)
+        descriptorSignal?.completeExceptionally(disconnectErr)
+        readSignal?.completeExceptionally(disconnectErr)
+        failAllWaiters(disconnectErr)
+        if (this@BleManager.gatt === gatt) {
+          this@BleManager.gatt = null
+          mainCharacteristic = null
+          rxtxCharacteristic = null
+          versionCharacteristic = null
+          hmClockLongValue = null
+          hmClockAdc = null
+          hmClockSleepCache = SleepSchedule.DISABLED
+          protocolType = ProtocolType.UNKNOWN
+          _battery.value = null
+          _connectionState.value = ConnectionState.DISCONNECTED
+          _deviceInfo.update { it?.copy(protocol = ProtocolType.UNKNOWN) }
+        }
+        runCatching { gatt.close() }
         log(LogDirection.INFO, "GATT disconnected (status $status)")
       } else if (status != BluetoothGatt.GATT_SUCCESS) {
         connectionSignal?.completeExceptionally(BleException("GATT connection failed ($status)"))
@@ -2075,15 +2106,22 @@ class BleManager(context: Context) {
     }
 
     override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-      discoverySignal?.complete(Unit)
-      if (status != BluetoothGatt.GATT_SUCCESS) {
+      if (status == BluetoothGatt.GATT_SUCCESS) {
+        discoverySignal?.complete(Unit)
+      } else {
         log(LogDirection.ERROR, "Service discovery failed ($status)")
+        discoverySignal?.completeExceptionally(BleException("Service discovery failed ($status)"))
       }
     }
 
     override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-      mtuSignal?.complete(mtu)
-      _deviceInfo.update { it?.copy(mtu = mtu) }
+      if (status == BluetoothGatt.GATT_SUCCESS) {
+        _deviceInfo.update { it?.copy(mtu = mtu) }
+        mtuSignal?.complete(mtu)
+      } else {
+        log(LogDirection.ERROR, "MTU request failed (status $status)")
+        mtuSignal?.complete(_deviceInfo.value?.mtu ?: 23)
+      }
     }
 
     override fun onCharacteristicWrite(
@@ -2102,14 +2140,18 @@ class BleManager(context: Context) {
       descriptorSignal?.complete(status)
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onCharacteristicRead(
       gatt: BluetoothGatt,
       characteristic: BluetoothGattCharacteristic,
       status: Int,
     ) {
-      @Suppress("DEPRECATION")
-      val value = characteristic.value ?: ByteArray(0)
-      readSignal?.complete(value)
+      if (status == BluetoothGatt.GATT_SUCCESS) {
+        @Suppress("DEPRECATION")
+        readSignal?.complete(characteristic.value ?: ByteArray(0))
+      } else {
+        readSignal?.completeExceptionally(BleException("GATT read failed (status $status)"))
+      }
     }
 
     override fun onCharacteristicRead(
@@ -2118,7 +2160,11 @@ class BleManager(context: Context) {
       value: ByteArray,
       status: Int,
     ) {
-      readSignal?.complete(value)
+      if (status == BluetoothGatt.GATT_SUCCESS) {
+        readSignal?.complete(value)
+      } else {
+        readSignal?.completeExceptionally(BleException("GATT read failed (status $status)"))
+      }
     }
 
     override fun onCharacteristicChanged(

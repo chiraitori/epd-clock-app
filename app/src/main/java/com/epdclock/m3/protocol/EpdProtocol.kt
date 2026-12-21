@@ -875,7 +875,14 @@ object EpdProtocol {
     return readU16le(data, at + 8)
   }
 
-  private val HMCLOCK_BUILD_TO_TAG = mapOf(
+  /** Chip architecture detected for an HMCLOCK firmware binary/image. */
+  enum class HmClockArch(val label: String) {
+    DA14585("DA14585"),
+    NRF52811("nRF52811"),
+    UNKNOWN("Không rõ"),
+  }
+
+  private val DA14585_BUILD_TO_TAG = mapOf(
     8 to "v1.0.0",
     9 to "v1.1.0",
     10 to "v1.2.0",
@@ -884,26 +891,75 @@ object EpdProtocol {
     14 to "v1.2.3",
     15 to "v1.2.4",
     16 to "v1.2.5",
+    17 to "v1.2.6",
+    18 to "v1.2.7",
+    19 to "v1.2.8",
+    20 to "v1.2.9",
+    21 to "v1.2.10",
+  )
+
+  private val NRF52811_BUILD_TO_TAG = mapOf(
+    18 to "v1.0.0",
+    19 to "v1.0.1",
+    20 to "v1.0.2",
+    21 to "v1.0.3",
+    22 to "v1.0.4",
+    23 to "v1.0.5",
+    24 to "v1.0.6",
+    25 to "v1.0.7",
+    26 to "v1.0.8",
+    27 to "v1.0.9",
+    28 to "v1.0.10",
+    29 to "v1.0.11",
   )
 
   /** Maps a numeric low-16-bit `EPD_VERSION` build code to a known release tag, if any. */
-  fun hmClockTagForBuild(build: Int?): String? = build?.let { HMCLOCK_BUILD_TO_TAG[it] }
+  fun hmClockTagForBuild(build: Int?, isNrf52811: Boolean = false): String? =
+    build?.let { if (isNrf52811) NRF52811_BUILD_TO_TAG[it] else DA14585_BUILD_TO_TAG[it] }
 
-  /** Maps a GitHub release tag (e.g. `v1.2.4`) back to its numeric build code, if known. */
-  fun hmClockBuildForTag(tag: String?): Int? {
+  /** Maps a GitHub release tag (e.g. `v1.2.10` or `v1.0.11`) back to its numeric build code, if known. */
+  fun hmClockBuildForTag(tag: String?, isNrf52811: Boolean = false): Int? {
     val normalized = tag?.trim()?.lowercase()?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: return null
-    return HMCLOCK_BUILD_TO_TAG.entries.firstOrNull { (_, knownTag) ->
+    val map = if (isNrf52811) NRF52811_BUILD_TO_TAG else DA14585_BUILD_TO_TAG
+    return map.entries.firstOrNull { (_, knownTag) ->
       knownTag.removePrefix("v") == normalized
     }?.key
   }
 
-  /** Human-readable HMCLOCK firmware version label, e.g. `v1.2.5 (build #16)`. */
-  fun formatHmClockBuild(build: Int?): String? = when {
+  /** Human-readable HMCLOCK firmware version label, e.g. `v1.2.10 (build #21)` or `v1.0.11 (build #29)`. */
+  fun formatHmClockBuild(build: Int?, isNrf52811: Boolean = false): String? = when {
     build == null || build <= 0 -> null
     else -> {
-      val tag = hmClockTagForBuild(build)
+      val tag = hmClockTagForBuild(build, isNrf52811)
       if (tag != null) "$tag (build #$build)" else "build #$build"
     }
+  }
+
+  /**
+   * Detects whether an HMCLOCK `.img` or raw `.bin` targets DA14585 or nRF52811
+   * by inspecting the Cortex-M vector table and embedded version markers.
+   */
+  fun detectHmClockArch(data: ByteArray): HmClockArch {
+    val payload = if (isHmClockImage(data) && data.size > HMCLOCK_OTA_HEADER) {
+      data.copyOfRange(HMCLOCK_OTA_HEADER, data.size)
+    } else {
+      data
+    }
+    if (payload.size >= 8) {
+      val initialSp = readU32le(payload, 0)
+      val resetHandler = readU32le(payload, 4)
+      // nRF52811: 24 KB SRAM at 0x20000000..0x20006000, S112 app flash starts at 0x00019000.
+      val nrfSp = (initialSp and 0x3L) == 0L && initialSp in 0x20000400L..0x20006000L
+      val nrfReset = (resetHandler and 0x1L) == 1L && resetHandler in 0x00019001L..0x0002FFFFL
+      if (nrfSp && nrfReset) return HmClockArch.NRF52811
+
+      // DA14585: SysRAM at 0x07FC0000..0x07FD8000, Reset_Handler in SysRAM (Thumb).
+      val daSp = (initialSp and 0x3L) == 0L && initialSp in 0x07FC0400L..0x07FE0000L
+      val daReset = (resetHandler and 0x1L) == 1L && resetHandler in 0x07FC0001L..0x07FE0000L
+      if (daSp && daReset) return HmClockArch.DA14585
+    }
+    if (hmClockVersionOffset(payload) >= 0) return HmClockArch.DA14585
+    return HmClockArch.UNKNOWN
   }
 
   /** Extracts the low 16-bit `EPD_VERSION` build code from BLE advertising manufacturer keys. */
@@ -914,7 +970,8 @@ object EpdProtocol {
    * Resolves the 16-bit `EPD_VERSION` build code from either a wrapped `hmclock.img`
    * header (`[12..27]` version tag or `[28..31]` `0xA50Fxxxx` word) or the embedded binary marker.
    */
-  fun hmClockPackageBuild(data: ByteArray): Int? {
+  fun hmClockPackageBuild(data: ByteArray, isNrf52811: Boolean? = null): Int? {
+    val resolvedNrf = isNrf52811 ?: (detectHmClockArch(data) == HmClockArch.NRF52811)
     if (isHmClockImage(data)) {
       val hdrVer = readU32le(data, 28)
       if ((hdrVer ushr 16) == 0xA50FL) {
@@ -926,7 +983,7 @@ object EpdProtocol {
       val verBytes = data.copyOfRange(12, 28)
       val zeroIdx = verBytes.indexOf(0.toByte()).let { if (it >= 0) it else verBytes.size }
       val tagStr = String(verBytes, 0, zeroIdx, Charsets.US_ASCII)
-      hmClockBuildForTag(tagStr)?.let { return it }
+      hmClockBuildForTag(tagStr, resolvedNrf)?.let { return it }
     }
     return hmClockFirmwareVersion(data)?.takeIf { it > 0 }
   }

@@ -39,11 +39,12 @@ object GitHubReleaseClient {
 
   suspend fun fetchLatestRelease(repo: String = DEFAULT_REPO): GitHubFirmwareRelease =
     withContext(Dispatchers.IO) {
+      val isNrf52811 = repo.equals(NRF52811_REPO, ignoreCase = true)
       val apiUrl = "https://api.github.com/repos/$repo/releases/latest"
       val jsonText = httpGetText(apiUrl, repo)
-      val base = parseLatestReleaseJson(jsonText)
+      val base = parseLatestReleaseJson(jsonText, isNrf52811 = isNrf52811)
       val manifestBuild = base.manifestUrl?.let { url ->
-        runCatching { parseManifestBuildCode(httpGetText(url, repo)) }.getOrNull()
+        runCatching { parseManifestBuildCode(httpGetText(url, repo), isNrf52811 = isNrf52811) }.getOrNull()
       }
       if (manifestBuild != null) base.copy(buildCode = manifestBuild) else base
     }
@@ -57,7 +58,10 @@ object GitHubReleaseClient {
 
   /** Pure-Kotlin parser for GitHub `/releases/latest` JSON (runs cleanly on both Android & local JVM tests). */
   @Suppress("UNCHECKED_CAST")
-  fun parseLatestReleaseJson(json: String): GitHubFirmwareRelease {
+  fun parseLatestReleaseJson(
+    json: String,
+    isNrf52811: Boolean = false,
+  ): GitHubFirmwareRelease {
     val root = MiniJson.parse(json) as? Map<String, Any?>
       ?: throw IOException("Phản hồi GitHub Release không phải JSON hợp lệ")
 
@@ -102,14 +106,14 @@ object GitHubReleaseClient {
       downloadUrl = (chosen["browser_download_url"] as? String).orEmpty(),
       assetSize = (chosen["size"] as? Number)?.toLong() ?: 0L,
       htmlUrl = htmlUrl,
-      buildCode = EpdProtocol.hmClockBuildForTag(tag),
+      buildCode = EpdProtocol.hmClockBuildForTag(tag, isNrf52811 = isNrf52811),
       manifestUrl = manifestUrl,
     )
   }
 
   /** Parses optional `build_code` or hex `epd_version` from `firmware-manifest.json`. */
   @Suppress("UNCHECKED_CAST")
-  fun parseManifestBuildCode(manifestJson: String): Int? {
+  fun parseManifestBuildCode(manifestJson: String, isNrf52811: Boolean = false): Int? {
     val obj = runCatching { MiniJson.parse(manifestJson) as? Map<String, Any?> }.getOrNull() ?: return null
     (obj["build_code"] as? Number)?.toInt()?.takeIf { it > 0 }?.let { return it }
     val epdVer = (obj["epd_version"] as? String)?.trim()?.removePrefix("0x")?.removePrefix("0X")
@@ -117,7 +121,7 @@ object GitHubReleaseClient {
       epdVer.toLongOrNull(16)?.let { return (it and 0xFFFFL).toInt().takeIf { b -> b > 0 } }
     }
     val verTag = obj["version"] as? String
-    return EpdProtocol.hmClockBuildForTag(verTag)
+    return EpdProtocol.hmClockBuildForTag(verTag, isNrf52811 = isNrf52811)
   }
 
   /** Pure-Kotlin parser for Android app GitHub `/releases/latest` JSON selecting the `.apk` asset. */
